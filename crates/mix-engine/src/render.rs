@@ -61,6 +61,12 @@ pub struct Renderer {
     buf: Vec<f32>,
     /// Files that could not be opened (track index), each reported once.
     pub failed: Vec<(usize, String)>,
+    /// Loop region (set frames, start < end).
+    looping: Option<(u64, u64)>,
+    /// Frames handed out by `render` since the last `seek`.
+    rendered: u64,
+    /// Loop jumps since the last `seek`: (rendered frames when it jumped, set seconds jumped to).
+    jumps: Vec<(u64, f64)>,
 }
 
 impl Renderer {
@@ -80,6 +86,9 @@ impl Renderer {
             limiter: Limiter::new(out_rate as f32),
             buf: vec![0.0; BLOCK * 2],
             failed: Vec::new(),
+            looping: None,
+            rendered: 0,
+            jumps: Vec::new(),
         })
     }
 
@@ -102,6 +111,28 @@ impl Renderer {
 
     /// Jump to a set time; the next frame rendered is that moment.
     pub fn seek(&mut self, set_secs: f64) {
+        self.rendered = 0;
+        self.jumps.clear();
+        self.reposition(set_secs);
+    }
+
+    /// Play `region` (set seconds) over and over; clamped to the set, `None`
+    /// (or a region under 0.1 s) plays straight on.
+    pub fn set_loop(&mut self, region: Option<(f64, f64)>) {
+        let total = self.timeline.total;
+        self.looping = region
+            .map(|(a, b)| (a.clamp(0.0, total), b.clamp(0.0, total)))
+            .filter(|(a, b)| b - a >= 0.1)
+            .map(|(a, b)| (self.frame(a), self.frame(b)));
+    }
+
+    /// Loop jumps since the last call: (frames rendered since the last seek
+    /// when it jumped, set seconds it jumped to).
+    pub fn loop_jumps(&mut self) -> Vec<(u64, f64)> {
+        std::mem::take(&mut self.jumps)
+    }
+
+    fn reposition(&mut self, set_secs: f64) {
         self.chains.clear();
         self.limiter.reset();
         let target = self.frame(set_secs);
@@ -126,6 +157,10 @@ impl Renderer {
         self.timeline = Timeline::build(&doc);
         self.doc = doc;
         self.chains.clear();
+        // The loop stays, clamped to the new length.
+        let rate = self.rate as f64;
+        let region = self.looping.map(|(a, b)| (a as f64 / rate, b as f64 / rate));
+        self.set_loop(region);
     }
 
     /// Title of a track of the set, for messages.
@@ -143,13 +178,26 @@ impl Renderer {
         let frames = out.len() / 2;
         let mut done = 0;
         while done < frames {
+            if let Some((start, end)) = self.looping
+                && self.pos >= end
+            {
+                let to = start as f64 / self.rate as f64;
+                self.jumps.push((self.rendered + done as u64, to));
+                self.reposition(to);
+            }
             if self.pos >= self.total_frames() && !self.chains.iter().any(|c| c.echo.ringing()) {
                 break;
             }
-            let n = (frames - done).min(BLOCK);
+            let mut n = (frames - done).min(BLOCK);
+            if let Some((_, end)) = self.looping
+                && self.pos < end
+            {
+                n = n.min((end - self.pos) as usize);
+            }
             self.render_block(&mut out[done * 2..(done + n) * 2]);
             done += n;
         }
+        self.rendered += done as u64;
         done
     }
 
@@ -435,6 +483,52 @@ pub(crate) mod tests {
         assert_eq!(r.deck_state(1, (e0 + s1) / 2.0).low, -6.0);
         // …until its own outgoing transition takes over.
         assert_eq!(r.deck_state(1, s1 + 0.1).low, 0.0);
+    }
+
+    #[test]
+    fn loops_seamlessly() {
+        let d = tempfile::tempdir().unwrap();
+        let mut r = Renderer::new(doc(d.path()), RATE).unwrap();
+        r.set_loop(Some((5.0, 7.0)));
+        r.seek(5.0);
+        let mut out = vec![0.0; RATE as usize * 5 * 2];
+        assert_eq!(r.render(&mut out), RATE as usize * 5);
+        let jumps = r.loop_jumps();
+        assert_eq!(jumps.len(), 2);
+        assert_eq!(jumps[0], (2 * RATE as u64, 5.0));
+        // The second pass sounds like the first.
+        let half = RATE as usize / 2 * 2;
+        let (first, second) = (&out[..half], &out[2 * RATE as usize * 2..2 * RATE as usize * 2 + half]);
+        let diff = first.iter().zip(second).map(|(a, b)| (a - b) * (a - b)).sum::<f32>() / half as f32;
+        assert!(10.0 * diff.max(1e-20).log10() < -40.0);
+    }
+
+    #[test]
+    fn an_edit_keeps_the_position_and_plays_the_new_curves() {
+        let d = tempfile::tempdir().unwrap();
+        let mut r = Renderer::new(doc(d.path()), RATE).unwrap();
+        r.seek(10.0);
+        let mut edited = doc(d.path());
+        edited.transitions[0].b.volume = crate::doc::Curve::new(&[(0.0, 0.0, crate::doc::Shape::Hold)]);
+        let at = r.position();
+        r.set_doc(edited);
+        r.seek(at);
+        assert_eq!(r.position(), 10.0);
+        let mut out = vec![0.0; RATE as usize * 2];
+        r.render(&mut out);
+        // B is muted by the edit: only A's 220 Hz is heard in the blend.
+        assert!(power(&out, 330.0) < 0.1 * power(&out, 220.0));
+    }
+
+    #[test]
+    fn a_loop_past_the_end_is_clamped() {
+        let d = tempfile::tempdir().unwrap();
+        let mut r = Renderer::new(doc(d.path()), RATE).unwrap();
+        r.set_loop(Some((25.0, 99.0)));
+        r.seek(25.0);
+        let mut out = vec![0.0; RATE as usize * 8 * 2];
+        assert_eq!(r.render(&mut out), RATE as usize * 8, "never runs out while looping");
+        assert!(r.loop_jumps().iter().all(|j| j.1 == 25.0));
     }
 
     #[test]

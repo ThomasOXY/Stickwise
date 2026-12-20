@@ -36,6 +36,7 @@ enum Cmd {
     Pause,
     Seek(f64),
     Update(MixDoc),
+    Loop(Option<(f64, f64)>),
     Stop,
 }
 
@@ -104,6 +105,8 @@ struct Pump {
     ended_sent: bool,
     underruns_sent: u32,
     last_position: Instant,
+    /// Loop jumps since the last flush: (frames rendered when it jumped, set seconds jumped to).
+    jumps: Vec<(u64, f64)>,
 }
 
 impl Pump {
@@ -117,12 +120,18 @@ impl Pump {
             ended_sent: false,
             underruns_sent: 0,
             last_position: Instant::now() - POSITION_EVERY,
+            jumps: Vec::new(),
         }
     }
 
-    /// Set time of what is being heard now.
+    /// Set time of what is being heard now, following loop jumps.
     fn position(&self) -> f64 {
-        self.base + self.shared.played.load(Ordering::Acquire) as f64 / self.renderer.rate() as f64
+        let played = self.shared.played.load(Ordering::Acquire);
+        let rate = self.renderer.rate() as f64;
+        match self.jumps.iter().rev().find(|(at, _)| *at <= played) {
+            Some(&(at, to)) => to + (played - at) as f64 / rate,
+            None => self.base + played as f64 / rate,
+        }
     }
 
     /// Empty the ring (the callback does it) and wait until it has.
@@ -139,6 +148,7 @@ impl Pump {
     fn seek(&mut self, secs: f64) {
         self.flush();
         self.renderer.seek(secs);
+        self.jumps.clear();
         self.base = secs;
         self.shared.played.store(0, Ordering::Release);
         self.shared.finished.store(false, Ordering::Release);
@@ -155,6 +165,7 @@ impl Pump {
                 self.renderer.set_doc(doc);
                 self.seek(at);
             }
+            Cmd::Loop(region) => self.renderer.set_loop(region),
             Cmd::Stop => {}
         }
     }
@@ -168,6 +179,7 @@ impl Pump {
         let mut worked = false;
         while self.ring.slots() >= CHUNK * 2 && self.ring.buffer().capacity() - self.ring.slots() < ahead {
             let n = self.renderer.render(&mut self.chunk);
+            self.jumps.extend(self.renderer.loop_jumps());
             if n == 0 {
                 self.shared.finished.store(true, Ordering::Release);
                 break;
@@ -309,6 +321,11 @@ impl Player {
         let _ = self.tx.send(Cmd::Seek(set_secs));
     }
 
+    /// Loop a region of the set (seconds), or play straight on with `None`.
+    pub fn set_loop(&self, region: Option<(f64, f64)>) {
+        let _ = self.tx.send(Cmd::Loop(region));
+    }
+
     pub fn update_doc(&self, doc: MixDoc) {
         let _ = self.tx.send(Cmd::Update(doc));
     }
@@ -376,6 +393,31 @@ mod tests {
         assert_eq!(ev.iter().filter(|e| **e == PlayerEvent::Ended).count(), 1, "{ev:?}");
         assert!(!shared.playing.load(Ordering::Acquire));
         assert!((pump.position() - total).abs() < 0.05, "{} vs {total}", pump.position());
+    }
+
+    #[test]
+    fn position_follows_the_loop() {
+        let d = tempfile::tempdir().unwrap();
+        let shared = Arc::new(Shared::default());
+        let (prod, cons) = ring(RATE);
+        let mut pump = Pump::new(Renderer::new(doc(d.path()), RATE).unwrap(), prod, shared.clone());
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let dev = device(shared.clone(), cons, heard, stop.clone());
+        pump.handle(Cmd::Loop(Some((5.0, 7.0))));
+        pump.seek(5.0);
+        pump.handle(Cmd::Play);
+        let until = Instant::now() + Duration::from_secs(3);
+        let mut seen = Vec::new();
+        while Instant::now() < until {
+            pump.fill();
+            seen.push(pump.position());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::Release);
+        dev.join().unwrap();
+        assert!(seen.iter().all(|p| (4.99..=7.01).contains(p)), "{:?}", seen.iter().cloned().fold(0.0, f64::max));
+        assert!(!pump.jumps.is_empty(), "looped at least once");
     }
 
     #[test]
