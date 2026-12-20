@@ -7,7 +7,18 @@
   import type { MixEditor } from "./mixEditor.svelte";
   import { LANES, lengthBeats, toY, valueAt, valueLabel, type Lane, type MixPoint } from "./mixMath";
 
-  let { ed, warnings = [], expanded = false }: { ed: MixEditor; warnings?: string[]; expanded?: boolean } = $props();
+  let {
+    ed,
+    warnings = [],
+    expanded = false,
+    focusBottom = $bindable(null),
+  }: {
+    ed: MixEditor;
+    warnings?: string[];
+    expanded?: boolean;
+    /** Where the transition itself sits on the editor's scale (px from the editor's left edge), for the wedge. */
+    focusBottom?: [number, number] | null;
+  } = $props();
 
   const GUTTER = 72;
   const LANE_H = 156;
@@ -28,9 +39,12 @@
   const b = $derived(data?.doc.tracks[ed.sel + 1]);
   const span = $derived(ed.span);
   const len = $derived(tr ? lengthBeats(tr) : 64);
-  const active = $derived<[number, number]>([ed.window.x0, ed.window.x1]);
+  /** The window freezes while something is dragged, so the scale stays under the pointer. */
+  let frozen = $state<{ active: [number, number] } | null>(null);
+  const active = $derived<[number, number]>(frozen?.active ?? [ed.window.x0, ed.window.x1]);
   const x0 = $derived(active[0] - MARGIN);
   const x1 = $derived(active[1] + MARGIN);
+  const freeze = () => (frozen ??= { active: [active[0], active[1]] });
   const setBpm = $derived(data?.timeline.setBpm[ed.sel] ?? 0);
   const words = $derived({ kill: t("planner.editor.kill"), off: t("planner.editor.off") });
   const lane = $derived(LANES.find((l) => l.id === ed.lane)!);
@@ -54,18 +68,26 @@
   // ---- editing ----
   let startDrag = false;
   function startChange(beat: number, done: boolean) {
+    if (!done) freeze();
     const applied = ed.edit((x) => {
       x.startAtBeat = beat;
     }, { save: done, record: !startDrag });
     startDrag = done ? false : startDrag || applied;
+    if (done) frozen = null;
   }
   let curveDrag = false;
   function curveChange(deck: "a" | "b", points: MixPoint[], done: boolean, laneId: Lane = ed.lane) {
+    if (!done) freeze();
     const applied = ed.edit((x) => {
       (deck === "a" ? x.a : x.b)[laneId] = points;
     }, { save: done, record: !curveDrag });
     curveDrag = done ? false : curveDrag || applied;
+    if (done) frozen = null;
   }
+
+  $effect(() => {
+    focusBottom = tr ? [GUTTER + bx(0), GUTTER + bx(len)] : null;
+  });
 
   /** Tiny curve of one knob for the "all knobs" rows. */
   function mini(points: MixPoint[] | undefined, id: Lane, def: number, w: number, h: number): string {
@@ -168,7 +190,7 @@
 
     {#each ["a", "b"] as const as deck (deck)}
       <div class="lane {deck}" style:height="{LANE_H}px">
-        <div class="gutter" style:width="{GUTTER}px">
+        <div class="gutter" style:width="{GUTTER - 10}px">
           <b>{deck.toUpperCase()}</b><span>{t(`planner.editor.lanes.${ed.lane}`)}</span>
         </div>
         <div class="curve">

@@ -19,7 +19,6 @@ export class MixEditor {
   /** Selected transition (index in the mix). */
   sel = $state(0);
   lane = $state<Lane>("low");
-  zoom = $state(1);
   /** Set seconds being heard. */
   position = $state(0);
   playing = $state(false);
@@ -335,8 +334,9 @@ export class MixEditor {
   setRamp(bars: number) {
     const lane = this.lane;
     this.edit((t) => {
-      t.a[lane] = applyRamp(t.a[lane] ?? [], bars, this.rampShape);
-      t.b[lane] = applyRamp(t.b[lane] ?? [], bars, this.rampShape);
+      // A deck without a curve on this knob stays without one.
+      if (t.a[lane]?.length) t.a[lane] = applyRamp(t.a[lane]!, bars, this.rampShape);
+      if (t.b[lane]?.length) t.b[lane] = applyRamp(t.b[lane]!, bars, this.rampShape);
     });
   }
 

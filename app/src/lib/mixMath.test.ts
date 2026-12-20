@@ -130,3 +130,26 @@ test("ramps on a bass swap, and back to a cut", () => {
   // A ramp longer than the room there starts at the point before.
   assert.deepEqual(applyRamp(step, 16, "linear").map((p) => [p.beat, p.shape]), [[0, "linear"], [32, "linear"]]);
 });
+
+test("ramps leave gradual fades and the length alone", () => {
+  const fade: MixPoint[] = [
+    { beat: 64, value: 1, shape: "linear" },
+    { beat: 128, value: 0, shape: "linear" },
+  ];
+  assert.deepEqual(applyRamp(fade, 2, "linear"), fade);
+  assert.deepEqual(applyRamp(fade, 0, "linear"), fade);
+  // Trailing repeat (the end of an edited volume) is kept.
+  const tail: MixPoint[] = [
+    { beat: 0, value: 1, shape: "hold" },
+    { beat: 60, value: 0, shape: "linear" },
+    { beat: 64, value: 0, shape: "linear" },
+  ];
+  assert.equal(applyRamp(tail, 1, "linear").at(-1)!.beat, 64);
+  // Two jumps in one lane both ramp.
+  const two: MixPoint[] = [
+    { beat: 0, value: 0, shape: "hold" },
+    { beat: 16, value: -60, shape: "hold" },
+    { beat: 48, value: 0, shape: "linear" },
+  ];
+  assert.deepEqual(applyRamp(two, 1, "linear").map((p) => p.beat), [0, 12, 16, 44, 48]);
+});

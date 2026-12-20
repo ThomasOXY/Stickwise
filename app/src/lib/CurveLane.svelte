@@ -10,7 +10,6 @@
     x1,
     beat,
     height = 86,
-    overlay = false,
     onchange,
   }: {
     t: MixTransitionDoc;
@@ -22,8 +21,6 @@
     /** Play head. */
     beat: number;
     height?: number;
-    /** Drawn over the tracks: no background, grid or play head of its own. */
-    overlay?: boolean;
     /** New points; `done` when a gesture ends (save then). */
     onchange: (points: MixPoint[], done: boolean) => void;
   } = $props();
@@ -48,12 +45,10 @@
     return d;
   }
 
-  /** Bar lines on A's grid; every 16th bar (a phrase) stronger. */
+  /** Bar lines counted from the transition start, like the ruler; every 16th bar (a phrase) stronger. */
   const bars = $derived.by(() => {
     const out: { x: number; phrase: boolean }[] = [];
-    for (let k = Math.ceil((t.startAtBeat + x0) / 4) * 4; k <= t.startAtBeat + x1; k += 4) {
-      out.push({ x: bx(k - t.startAtBeat), phrase: k % 64 === 0 });
-    }
+    for (let k = Math.ceil(x0 / 4) * 4; k <= x1; k += 4) out.push({ x: bx(k), phrase: k % 64 === 0 });
     return out;
   });
 
@@ -80,7 +75,7 @@
       const p = at(ev, ev.shiftKey);
       const lo = moved[i - 1]?.beat ?? -Infinity;
       const hi = moved[i + 1]?.beat ?? Infinity;
-      const beat = Math.min(hi, Math.max(lo, p.beat));
+      const beat = Math.min(hi, x1, Math.max(lo, x0, p.beat));
       if (beat === moved[i].beat && p.value === moved[i].value) return;
       moved = moved.map((q, k) => (k === i ? { ...q, beat, value: p.value } : q));
       changed = true;
@@ -108,6 +103,7 @@
 
   function add(e: MouseEvent) {
     const p = at(e, e.shiftKey);
+    if (p.beat < x0 || p.beat > x1) return;
     const next = [...points.map((q) => ({ ...q })), { beat: p.beat, value: p.value, shape: "linear" as const }];
     next.sort((m, n) => m.beat - n.beat);
     onchange(next, true);
@@ -125,28 +121,24 @@
   const fill = $derived(`${path(points)} L${w.toFixed(1)},${height} L0,${height} Z`);
 </script>
 
-<div class="lane" class:overlay bind:clientWidth={w} style:height="{height}px">
+<div class="lane" bind:clientWidth={w} style:height="{height}px">
   <svg bind:this={svg} width={w} {height} ondblclick={add} role="application" aria-label={tr(`planner.editor.lanes.${lane}`)}>
     <rect x="0" y="0" width={w} {height} fill="transparent" />
-    {#if !overlay}
-      {#each bars as g, i (i)}
-        <line x1={g.x} x2={g.x} y1="0" y2={height} class:phrase={g.phrase} />
-      {/each}
-    {/if}
-    {#if !overlay}
-      {#each scale as g (g.label)}
-        <line class="guide" class:neutral={g.neutral} x1="0" x2={w} y1={by(g.v)} y2={by(g.v)} />
-        <text class="scale" x="6" y={Math.min(height - 3, Math.max(10, by(g.v) - 3))}>{g.label}</text>
-      {/each}
-      <path d={fill} class="fill {deck}" />
-    {/if}
+    {#each bars as g, i (i)}
+      <line x1={g.x} x2={g.x} y1="0" y2={height} class:phrase={g.phrase} />
+    {/each}
+    {#each scale as g (g.label)}
+      <line class="guide" class:neutral={g.neutral} x1="0" x2={w} y1={by(g.v)} y2={by(g.v)} />
+      <text class="scale" x="6" y={Math.min(height - 3, Math.max(10, by(g.v) - 3))}>{g.label}</text>
+    {/each}
+    <path d={fill} class="fill {deck}" />
     <path d={path(other)} class="other {deck === 'a' ? 'b' : 'a'}" />
     <path d={path(points)} class="own {deck}" />
     {#each points as p, i (i)}
       <circle
         cx={bx(p.beat)}
         cy={by(p.value)}
-        r={overlay ? 4.5 : 5.5}
+        r="5.5"
         class={deck}
         role="button"
         tabindex="-1"
@@ -156,7 +148,7 @@
         <title>{tr("planner.editor.point", { lane: tr(`planner.editor.lanes.${lane}`), deck: deck.toUpperCase(), beat: p.beat, value: valueLabel(lane, p.value, words) })}</title>
       </circle>
     {/each}
-    {#if !overlay && head >= 0 && head <= w}
+    {#if head >= 0 && head <= w}
       <line class="head" x1={head} x2={head} y1="0" y2={height} />
     {/if}
   </svg>
@@ -170,15 +162,6 @@
     border-radius: 8px;
     background: var(--surface-2);
     overflow: hidden;
-  }
-  .lane.overlay {
-    background: color-mix(in srgb, var(--bg) 35%, transparent);
-    border-radius: 0;
-    overflow: visible;
-  }
-  .lane.overlay path.own {
-    stroke-width: 2.5;
-    filter: drop-shadow(0 0 2px rgb(0 0 0 / 0.9));
   }
   svg {
     display: block;

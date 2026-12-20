@@ -91,21 +91,26 @@
     if (e.code === "Space" && app.view !== "planner") {
       e.preventDefault();
       deck?.toggle();
-    } else if (e.key === "+" || e.key === "=") {
+    } else if ((e.key === "+" || e.key === "=") && !app.studio) {
       deck?.zoom(1 / 1.5);
-    } else if (e.key === "-") {
+    } else if (e.key === "-" && !app.studio) {
       deck?.zoom(1.5);
     }
   }
+  // The deck is hidden in the studio: it must not keep playing under the mix.
+  $effect(() => {
+    if (app.studio) deck?.pause();
+  });
 </script>
 
 <svelte:window onkeydown={onKey} />
 
 <div class="window" class:studio={app.studio}>
-  {#if !app.studio}
+  <!-- Hidden, not removed, in the studio: they keep their state. -->
+  <div class="chrome" class:gone={app.studio}>
     <Rail />
     <Sidebar />
-  {/if}
+  </div>
   <main>
     {#if app.data}
       {#if !app.studio}
@@ -221,10 +226,12 @@
     background: #17251d;
     color: #bfe8cf;
   }
-  .deckwrap {
+  .deckwrap,
+  .chrome {
     display: contents;
   }
-  .deckwrap.gone {
+  .deckwrap.gone,
+  .chrome.gone {
     display: none;
   }
 </style>

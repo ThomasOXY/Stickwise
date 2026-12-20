@@ -3,6 +3,7 @@
   import TransitionEditor from "./TransitionEditor.svelte";
   import { keyColor, time } from "./format";
   import { t } from "./i18n.svelte";
+  import { untrack } from "svelte";
   import MixArrangement from "./MixArrangement.svelte";
   import type { MixEditor } from "./mixEditor.svelte";
   import { LANE_FLOOR_DB, lengthBeats } from "./mixMath";
@@ -42,12 +43,20 @@
   let width = $state(0);
   /** At most 20 px per beat at the fastest tempo of the set. */
   const maxPx = $derived(20 * (Math.max(120, ...(data?.timeline.setBpm ?? [120])) / 60));
-  let fitted = false;
+  // Until the DJ moves the view, it shows the whole set (also after the window
+  // goes full screen); afterwards it is only kept inside the set.
+  let lastFit: View | null = null;
   $effect(() => {
-    if (!fitted && width > 0 && data) {
-      fitted = true;
-      view = fit(width, total);
-    }
+    const w = width;
+    const tot = total;
+    if (w <= 0 || !data) return;
+    untrack(() => {
+      const untouched = !lastFit || (view.start === lastFit.start && view.pxPerSec === lastFit.pxPerSec);
+      if (untouched) {
+        lastFit = fit(w, tot);
+        view = lastFit;
+      } else view = clampView(view, w, tot, maxPx);
+    });
   });
 
   function zoom(factor: number) {
@@ -94,7 +103,9 @@
   function onKey(e: KeyboardEvent) {
     const el = e.target as HTMLElement;
     const typing = (el instanceof HTMLInputElement && TEXT_INPUTS.has(el.type)) || el?.tagName === "TEXTAREA" || el?.tagName === "SELECT" || el?.isContentEditable;
-    if (typing || app.toolsOpen || app.settingsFor !== undefined) return;
+    const sheet = app.toolsOpen || app.syncOpen || app.exportOpen || app.writeOpen || app.formatOpen || app.peerOpen || app.cloudFor != null || app.settingsFor !== undefined;
+    if (typing || sheet) return;
+    const onControl = el instanceof HTMLInputElement;
     const k = e.key;
     if (e.code === "Space") {
       e.preventDefault();
@@ -116,10 +127,10 @@
       zoom(1 / 1.5);
     } else if (k === "0" && !e.metaKey) {
       view = fit(width, total);
-    } else if (k === "ArrowRight") {
+    } else if (k === "ArrowRight" && !onControl) {
       e.preventDefault();
       step(1);
-    } else if (k === "ArrowLeft") {
+    } else if (k === "ArrowLeft" && !onControl) {
       e.preventDefault();
       step(-1);
     }
@@ -132,6 +143,7 @@
     localStorage.setItem("studio-collapsed", collapsed ? "1" : "0");
   }
   let focusX = $state<[number, number] | null>(null);
+  let focusBottom = $state<[number, number] | null>(null);
   let stageW = $state(1000);
 
   // ---- overview strip ----
@@ -149,7 +161,7 @@
 
 {#if data}
   <div class="studio" bind:clientWidth={stageW}>
-    <header class="bar">
+    <header class="bar" class:windowed={app.studioWindowed} data-tauri-drag-region>
       <button class="btn ghost" onclick={onplan} title="Esc"><ArrowLeft size={14} /> {t("planner.editor.plan")}</button>
       <i class="div"></i>
       <div class="nav">
@@ -239,15 +251,15 @@
     {#if !collapsed}
       <MixArrangement {ed} bind:view bind:width maxPxPerSec={maxPx} onfocus={focus} bind:focusX />
       <svg class="wedge" width={stageW} height="30" aria-hidden="true">
-        {#if focusX}
-          <polygon points="{focusX[0]},0 {focusX[1]},0 {stageW},30 72,30" />
-          <line x1={focusX[0]} y1="0" x2="72" y2="30" />
-          <line x1={focusX[1]} y1="0" x2={stageW} y2="30" />
+        {#if focusX && focusBottom}
+          <polygon points="{focusX[0]},0 {focusX[1]},0 {focusBottom[1]},30 {focusBottom[0]},30" />
+          <line x1={focusX[0]} y1="0" x2={focusBottom[0]} y2="30" />
+          <line x1={focusX[1]} y1="0" x2={focusBottom[1]} y2="30" />
         {/if}
       </svg>
     {/if}
 
-    <TransitionEditor {ed} {warnings} expanded={collapsed} />
+    <TransitionEditor {ed} {warnings} expanded={collapsed} bind:focusBottom />
 
     <footer class="hints">
       <span><kbd>Space</kbd>{t("planner.studio.keys.play")}</span>
@@ -281,6 +293,9 @@
     background: var(--surface-1);
     border-bottom: 1px solid var(--border);
     overflow: hidden;
+  }
+  .bar.windowed {
+    padding-left: 84px;
   }
   .div {
     flex: none;

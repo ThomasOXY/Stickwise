@@ -42,12 +42,13 @@
   const total = $derived(tl?.total ?? 1);
   const span = $derived(ed.span);
 
-  /** While a track is dragged: it and every track after it move by this many px. */
-  let shift = $state<{ track: number; px: number } | null>(null);
-  const offset = (track: number) => (shift && track >= shift.track ? shift.px : 0);
+  /** While a track is dragged: it and every track after it move by this many seconds. */
+  let shift = $state<{ track: number; secs: number } | null>(null);
+  /** Pixels a track (and the transition into it) is moved by the drag preview. */
+  const offset = (track: number) => (shift && track >= shift.track ? shift.secs * view.pxPerSec : 0);
 
   const visible = $derived(
-    tl ? tl.segments.filter((s) => toX(view, s.setEnd) + offset(s.track) > 0 && toX(view, s.setStart) + offset(s.track) < width) : [],
+    tl ? tl.segments.filter((s) => toX(view, s.setEnd) + offset(s.track + 1) > 0 && toX(view, s.setStart) + offset(s.track) < width) : [],
   );
 
   $effect(() => {
@@ -81,7 +82,7 @@
       if (!w) continue;
       const off = offset(s.track);
       const left = toX(view, s.setStart) + off;
-      const right = toX(view, s.setEnd) + off;
+      const right = toX(view, s.setEnd) + offset(s.track + 1);
       const xa = Math.max(0, Math.round(left * dpr));
       const xb = Math.min(W, Math.round(right * dpr));
       if (xb <= xa) continue;
@@ -232,7 +233,7 @@
       if (!applied) return;
       last = next;
       sent = true;
-      shift = { track, px: (next - from) * beatSecs * view.pxPerSec };
+      shift = { track, secs: (next - from) * beatSecs };
     };
     const end = () => {
       el.removeEventListener("pointermove", move);
@@ -244,7 +245,9 @@
           x.startAtBeat = last;
         }, { save: true, record: false });
         sent = false;
-      }
+        // The new timeline normally replaces the preview; if the save fails, drop it anyway.
+        setTimeout(() => (shift = null), 2500);
+      } else shift = null;
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", end);
@@ -260,7 +263,8 @@
   // ---- the selected transition's place, for the focus wedge ----
   $effect(() => {
     const sp = tl?.transitions[ed.sel];
-    focusX = sp ? [GUTTER + toX(view, sp[0]) + offset(ed.sel + 1), GUTTER + toX(view, sp[1]) + offset(ed.sel)] : null;
+    const clamp = (x: number) => Math.min(GUTTER + width, Math.max(GUTTER, x));
+    focusX = sp ? [clamp(GUTTER + toX(view, sp[0]) + offset(ed.sel + 1)), clamp(GUTTER + toX(view, sp[1]) + offset(ed.sel + 1))] : null;
   });
 </script>
 
@@ -287,7 +291,7 @@
     {#if tl && data}
       {#each tl.transitions as [s, e], i (i)}
         {@const x = toX(view, s) + offset(i + 1)}
-        {@const w = Math.max(2, (e - s) * view.pxPerSec + offset(i) - offset(i + 1))}
+        {@const w = Math.max(2, (e - s) * view.pxPerSec)}
         {@const tr = data.doc.transitions[i]}
         {#if x < width && x + w > 0}
           <span
@@ -320,7 +324,7 @@
 
       {#each visible as s (s.track)}
         {@const left = toX(view, s.setStart) + offset(s.track)}
-        {@const w = (s.setEnd - s.setStart) * view.pxPerSec}
+        {@const w = (s.setEnd - s.setStart) * view.pxPerSec + offset(s.track + 1) - offset(s.track)}
         {@const track = data.doc.tracks[s.track]}
         {@const key = app.trackById.get(track?.id ?? -1)?.key ?? ""}
         <div

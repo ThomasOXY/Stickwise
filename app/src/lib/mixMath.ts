@@ -214,33 +214,35 @@ export class History {
 }
 
 /**
- * Make every change of value in a curve a ramp of `bars` bars that ends
- * where the change lands (0 = a hard cut there), with `shape` linear or
- * smooth. Points repeating the previous value are dropped first, so a ramp
- * can be made longer again after it was shortened.
+ * Turn the jumps of a curve (a `hold` point followed by another value) into
+ * ramps of `bars` bars that end where the jump lands (0 = back to a hard
+ * cut), with `shape` linear or smooth. Gradual stretches the DJ or the
+ * technique drew (a long fade) stay as they are. A ramp made here starts at
+ * a point repeating the plateau before it; that point is folded back first,
+ * so a ramp can be made longer, shorter or a cut again.
  */
 export function applyRamp(points: MixPoint[], bars: number, shape: "linear" | "smooth"): MixPoint[] {
-  const pts = points
-    .map((p) => ({ ...p }))
-    .filter((p, i, a) => i === 0 || p.value !== a[i - 1].value);
+  const pts: MixPoint[] = [];
+  points.forEach((p, i) => {
+    const prev = pts[pts.length - 1];
+    const isRampStart = prev && prev.shape === "hold" && prev.value === p.value && i < points.length - 1 && points[i + 1].value !== p.value;
+    if (!isRampStart) pts.push({ ...p });
+  });
   const len = Math.max(0, bars) * 4;
   const out: MixPoint[] = [];
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
     const next = pts[i + 1];
-    if (!next || next.value === p.value) {
+    if (!next || next.value === p.value || p.shape !== "hold") {
       out.push(p);
       continue;
     }
-    if (len === 0) {
-      out.push({ ...p, shape: "hold" });
-      continue;
-    }
     const start = Math.max(p.beat, next.beat - len);
-    if (start > p.beat + 1e-6) {
-      out.push({ ...p, shape: "hold" });
+    if (len > 0 && start > p.beat + 1e-6) {
+      out.push(p);
       out.push({ beat: start, value: p.value, shape });
-    } else out.push({ ...p, shape });
+    } else if (len > 0) out.push({ ...p, shape });
+    else out.push(p);
   }
   return out;
 }

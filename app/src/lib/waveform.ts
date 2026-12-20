@@ -209,21 +209,32 @@ export function paintRegion(
   const cols = xb - xa;
   if (cols <= 0 || t1 <= t0) return;
   const colsPerPx = ((t1 - t0) * rate) / cols;
+  const rows = Math.floor(px.length / W);
   const mid = y0 + h / 2;
   const half = h / 2 - 1;
   const three = w.kind === "three-band";
-  for (let x = xa; x < xb; x++) {
+  // Colours per darkness step, computed once.
+  const cache = new Map<number, [number, number, number]>();
+  const shadeOf = (k: number) => {
+    let c = cache.get(k);
+    if (!c) {
+      const f = k / 32;
+      const d = (x: Rgb): Rgb => [x[0] * f, x[1] * f, x[2] * f];
+      c = [pack(d(LOW)), pack(d(MID)), pack(d(HIGH))];
+      cache.set(k, c);
+    }
+    return c;
+  };
+  for (let x = Math.max(0, xa); x < Math.min(W, xb); x++) {
     const a = t0 * rate + (x - xa) * colsPerPx;
     const s = sampleRange(w, a, a + colsPerPx, n);
     if (!s) continue;
-    const k = shade ? Math.max(0, Math.min(1, shade(x))) : 1;
-    const dim = (c: Rgb): Rgb => [c[0] * k, c[1] * k, c[2] * k];
-    const top = Math.round(mid - s.h * half);
-    const bottom = Math.round(mid + s.h * half);
+    const k = shade ? Math.round(Math.max(0, Math.min(1, shade(x))) * 32) : 32;
+    const dim = (c: Rgb): Rgb => [(c[0] * k) / 32, (c[1] * k) / 32, (c[2] * k) / 32];
+    const top = Math.max(0, Math.round(mid - s.h * half));
+    const bottom = Math.min(rows, Math.round(mid + s.h * half));
     if (three) {
-      const cLow = pack(dim(LOW));
-      const cMid = pack(dim(MID));
-      const cHigh = pack(dim(HIGH));
+      const [cLow, cMid, cHigh] = shadeOf(k);
       const yMid = s.mid * half;
       const yLow = s.low * half;
       for (let y = top; y < bottom; y++) {

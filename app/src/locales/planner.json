@@ -165,10 +165,8 @@
     "editor": {
       "plan": "Plán",
       "mix": "Mix",
-      "transition": "Přechod {n} / {count}",
       "edited": "upraveno",
       "dragStart": "Táhni do stran: začátek přechodu po taktech (Shift = 16taktová fráze)",
-      "zoom": "Zoom",
       "lanes": {
         "volume": "Hlasitost",
         "low": "Basy",
@@ -183,9 +181,6 @@
       "tempo": "Tempo",
       "tempoHold": "B {from} → {to} BPM ({pct} %) · key lock",
       "tempoNative": "Rozdíl {diff} BPM: B hraje ve svém tempu (nad 8 BPM), echo out",
-      "start": "Začátek",
-      "startText": "A takt {a} · B od taktu {b}",
-      "now": "Teď (doba {beat})",
       "play": "Přehrát přechod",
       "pause": "Pauza",
       "loop": "Smyčka",
@@ -208,8 +203,7 @@
         "double-drop": "Double drop",
         "echo-out": "Echo out"
       },
-      "lengthFixed": "Délka platí jen pro dlouhý blend; tahle technika má délku danou strukturou skladeb",
-      "realLength": "{bars} taktů"
+      "lengthFixed": "Délka platí jen pro dlouhý blend; tahle technika má délku danou strukturou skladeb"
     },
     "studio": {
       "arrangement": "Časová osa setu",
@@ -218,7 +212,6 @@
       "transition": "Přechod",
       "fit": "Celý set",
       "automation": "Automatizace",
-      "zoomToEdit": "Přiblížit vybraný přechod a ladit ho",
       "height": "Výška stop",
       "waveStyle": "Styl waveformy",
       "deck": "Deck",
@@ -411,10 +404,8 @@
     "editor": {
       "plan": "Plan",
       "mix": "Mix",
-      "transition": "Transition {n} / {count}",
       "edited": "edited",
       "dragStart": "Drag sideways: transition start by bars (Shift = 16-bar phrase)",
-      "zoom": "Zoom",
       "lanes": {
         "volume": "Volume",
         "low": "Low",
@@ -429,9 +420,6 @@
       "tempo": "Tempo",
       "tempoHold": "B {from} → {to} BPM ({pct} %) · key lock",
       "tempoNative": "{diff} BPM apart: B plays at its own tempo (over 8 BPM), echo out",
-      "start": "Start",
-      "startText": "A bar {a} · B from bar {b}",
-      "now": "Now (beat {beat})",
       "play": "Play transition",
       "pause": "Pause",
       "loop": "Loop",
@@ -454,8 +442,7 @@
         "double-drop": "Double drop",
         "echo-out": "Echo out"
       },
-      "lengthFixed": "Length applies to the long blend only; this technique's length follows the tracks' structure",
-      "realLength": "{bars} bars"
+      "lengthFixed": "Length applies to the long blend only; this technique's length follows the tracks' structure"
     },
     "studio": {
       "arrangement": "Set timeline",
@@ -464,7 +451,6 @@
       "transition": "Transition",
       "fit": "Whole set",
       "automation": "Automation",
-      "zoomToEdit": "Zoom to the selected transition to edit it",
       "height": "Track height",
       "waveStyle": "Waveform style",
       "deck": "Deck",
@@ -657,10 +643,8 @@
     "editor": {
       "plan": "Plan",
       "mix": "Mix",
-      "transition": "Übergang {n} / {count}",
       "edited": "bearbeitet",
       "dragStart": "Seitlich ziehen: Start des Übergangs in Takten (Shift = 16-Takt-Phrase)",
-      "zoom": "Zoom",
       "lanes": {
         "volume": "Lautstärke",
         "low": "Bass",
@@ -675,9 +659,6 @@
       "tempo": "Tempo",
       "tempoHold": "B {from} → {to} BPM ({pct} %) · Key Lock",
       "tempoNative": "{diff} BPM Unterschied: B spielt im eigenen Tempo (über 8 BPM), Echo Out",
-      "start": "Start",
-      "startText": "A Takt {a} · B ab Takt {b}",
-      "now": "Jetzt (Schlag {beat})",
       "play": "Übergang abspielen",
       "pause": "Pause",
       "loop": "Schleife",
@@ -700,8 +681,7 @@
         "double-drop": "Double Drop",
         "echo-out": "Echo Out"
       },
-      "lengthFixed": "Die Länge gilt nur für den langen Blend; diese Technik folgt der Struktur der Tracks",
-      "realLength": "{bars} Takte"
+      "lengthFixed": "Die Länge gilt nur für den langen Blend; diese Technik folgt der Struktur der Tracks"
     },
     "studio": {
       "arrangement": "Set-Zeitleiste",
@@ -710,7 +690,6 @@
       "transition": "Übergang",
       "fit": "Ganzes Set",
       "automation": "Automation",
-      "zoomToEdit": "Zum gewählten Übergang zoomen und ihn bearbeiten",
       "height": "Spurhöhe",
       "waveStyle": "Wellenform-Stil",
       "deck": "Deck",

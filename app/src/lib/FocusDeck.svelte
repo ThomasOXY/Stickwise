@@ -122,7 +122,7 @@
 </script>
 
 <div class="deck {deck}" style:height="{height}px">
-  <div class="gutter" style:width="{GUTTER}px">
+  <div class="gutter" style:width="{GUTTER - 10}px">
     <b>{deck.toUpperCase()}</b><span>{t("planner.studio.deck")}</span>
   </div>
   <div class="area" bind:clientWidth={w} class:drag={!!ondrag} onpointerdown={drag} role="presentation" title={ondrag ? t("planner.editor.dragStart") : undefined}>
