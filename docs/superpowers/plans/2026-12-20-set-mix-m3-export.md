@@ -36,3 +36,9 @@
 ### Task 3: Export in the studio
 **Files:** `app/src/lib/MixStudio.svelte` (Export button + sheet: format WAV/M4A, range Whole set / Selected transition (±8 bars) / Visible part; save dialog default `<set>.wav|.m4a` in Music; progress chip with cancel and "Show in Finder" when done), `app/src/lib/api.ts` (`mix.export`), `app/src/locales/planner.json`.
 - [ ] `npm run check`, `npm run build` pass; manual export of a real set to WAV and M4A plays in Music/QuickTime and the cue loads. Commit `feat(planner): export the mix from the studio`.
+
+---
+
+## Status (2026-12-20)
+
+Tasks 1–3 done. Engine tests (export, stop, range, tracklist, CUE) and app tests pass; `afconvert` checked by hand: without `-s 0` the AAC came out at ~47 kb/s, with it 256 kb/s. Manual export of a real set: pending with the user.
