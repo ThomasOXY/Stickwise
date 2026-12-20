@@ -2477,6 +2477,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mix-engine"
+version = "0.8.0"
+dependencies = [
+ "analysis",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "modular-bitfield"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
