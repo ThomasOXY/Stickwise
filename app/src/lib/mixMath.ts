@@ -167,11 +167,11 @@ export function nextShape(s: Shape): Shape {
   return s === "linear" ? "hold" : s === "hold" ? "smooth" : "linear";
 }
 
-/** How a value reads in the editor. */
-export function valueLabel(id: Lane, v: number): string {
+/** How a value reads in the editor; `words` are the translated "kill" and "off". */
+export function valueLabel(id: Lane, v: number, words: { kill: string; off: string } = { kill: "kill", off: "off" }): string {
   if (id === "volume" || id === "echo") return `${Math.round(v * 100)} %`;
-  if (id === "filter") return Math.abs(v) < 0.02 ? "off" : v < 0 ? `LP ${Math.round(-v * 100)}` : `HP ${Math.round(v * 100)}`;
-  return v <= LANE_FLOOR_DB ? "kill" : `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
+  if (id === "filter") return Math.abs(v) < 0.02 ? words.off : v < 0 ? `LP ${Math.round(-v * 100)}` : `HP ${Math.round(v * 100)}`;
+  return v <= LANE_FLOOR_DB ? words.kill : `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
 }
 
 /** Undo history of edited transitions: each entry remembers which one it was. */
