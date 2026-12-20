@@ -136,6 +136,13 @@ fn waveform_columns(dat: &Path) -> Option<Vec<analysis::smart_cue::Bands>> {
         .or_else(|| read_anlz(&sibling(dat, "EXT")).and_then(|f| f.section(tag::WAVE_COLOR_SCROLL).map(|s| bands_from_color(&s.body))))
 }
 
+/// CUE-DETR decides where a DJ would put cues; the audio structure says
+/// what they are (points snapped to the downbeat).
+pub fn merge_ai(beats: &[(u32, u16)], columns: &[analysis::smart_cue::Bands], bpm: f32, structure: &[Suggestion], ai: &[AiCandidate]) -> Vec<Suggestion> {
+    let input = Input { beats, columns, rate: 150.0, bpm };
+    with_ai(&input, structure, ai, AI_THRESHOLD)
+}
+
 /// Cue points of a library track: the audio structure when it has been
 /// computed (with CUE-DETR's positions when there are some), else today's
 /// waveform analysis — and the track goes into the queue.
@@ -150,9 +157,8 @@ pub(crate) fn library_suggestions(app: &AppHandle, t: &library::Track) -> Option
         let columns = (!t.anlz.is_empty()).then(|| waveform_columns(Path::new(&t.anlz))).flatten();
         return Some(match (ai, columns) {
             (Some(ai), Some(columns)) => {
-                let input = Input { beats: &beats, columns: &columns, rate: 150.0, bpm: t.bpm as f32 };
                 let cands: Vec<AiCandidate> = ai.candidates.iter().map(|c| AiCandidate { time_ms: (c.time * 1000.0) as u32, score: c.score as f32 }).collect();
-                with_ai(&input, &structure, &cands, AI_THRESHOLD)
+                merge_ai(&beats, &columns, t.bpm as f32, &structure, &cands)
             }
             _ => structure,
         });
@@ -421,6 +427,23 @@ mod tests {
         // rekordbox's grid runs to 45 s on a 30 s file.
         let f = analyse(&track(&p), &grid(30.0), Some(45_000)).unwrap();
         assert!(f.mismatch);
+    }
+
+    #[test]
+    fn merge_takes_labels_from_audio_structure() {
+        use analysis::smart_cue::{Bands, Kind, Suggestion};
+        let beats = grid(120.0);
+        let bar33 = beats.iter().filter(|b| b.1 == 1).nth(32).unwrap().0;
+        let columns = vec![Bands { low: 100.0, mid: 50.0, high: 30.0 }; 150 * 120];
+        let structure = vec![
+            Suggestion { kind: Kind::MixIn, ai: false, time_ms: 0, bar: 1, label: "Mix in".into(), confidence: 1.0 },
+            Suggestion { kind: Kind::Drop, ai: false, time_ms: bar33, bar: 33, label: "Drop 1".into(), confidence: 1.0 },
+        ];
+        let ai = [analysis::smart_cue::AiCandidate { time_ms: bar33 + 200, score: 0.95 }];
+        let merged = merge_ai(&beats, &columns, 128.0, &structure, &ai);
+        let drop = merged.iter().find(|x| x.kind == Kind::Drop).expect("a drop");
+        assert_eq!(drop.time_ms, bar33, "{merged:?}");
+        assert!(drop.ai, "{merged:?}");
     }
 
     #[test]
