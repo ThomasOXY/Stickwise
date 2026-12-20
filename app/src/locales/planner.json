@@ -210,6 +210,10 @@
       },
       "lengthFixed": "Délka platí jen pro dlouhý blend; tahle technika má délku danou strukturou skladeb",
       "realLength": "{bars} taktů"
+    },
+    "studio": {
+      "arrangement": "Časová osa setu",
+      "dragTrack": "Táhni do stran: začátek přechodu do této skladby (po taktech, Shift = fráze)"
     }
   },
   "en": {
@@ -412,6 +416,10 @@
       },
       "lengthFixed": "Length applies to the long blend only; this technique's length follows the tracks' structure",
       "realLength": "{bars} bars"
+    },
+    "studio": {
+      "arrangement": "Set timeline",
+      "dragTrack": "Drag sideways: where this track comes in (bars, Shift = phrase)"
     }
   },
   "de": {
@@ -614,6 +622,10 @@
       },
       "lengthFixed": "Die Länge gilt nur für den langen Blend; diese Technik folgt der Struktur der Tracks",
       "realLength": "{bars} Takte"
+    },
+    "studio": {
+      "arrangement": "Set-Zeitleiste",
+      "dragTrack": "Seitlich ziehen: wo dieser Track einsetzt (Takte, Shift = Phrase)"
     }
   }
 }

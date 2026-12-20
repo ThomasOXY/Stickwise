@@ -185,3 +185,54 @@ export function paint(canvas: HTMLCanvasElement, w: Waveform, rate: number, t0: 
   ctx.putImageData(img, 0, 0);
   return ctx;
 }
+
+/**
+ * Paint track seconds [t0, t1] of `w` (`rate` columns per second) into
+ * device-pixel columns [xa, xb) and rows [y0, y0 + h) of an image buffer `W`
+ * pixels wide, mirrored around the region's centre line. `shade(x)` (0..1)
+ * darkens a column — a deck turned down.
+ */
+export function paintRegion(
+  px: Uint32Array,
+  W: number,
+  w: Waveform,
+  rate: number,
+  t0: number,
+  t1: number,
+  xa: number,
+  xb: number,
+  y0: number,
+  h: number,
+  shade?: (x: number) => number,
+) {
+  const n = columnCount(w);
+  const cols = xb - xa;
+  if (cols <= 0 || t1 <= t0) return;
+  const colsPerPx = ((t1 - t0) * rate) / cols;
+  const mid = y0 + h / 2;
+  const half = h / 2 - 1;
+  const three = w.kind === "three-band";
+  for (let x = xa; x < xb; x++) {
+    const a = t0 * rate + (x - xa) * colsPerPx;
+    const s = sampleRange(w, a, a + colsPerPx, n);
+    if (!s) continue;
+    const k = shade ? Math.max(0, Math.min(1, shade(x))) : 1;
+    const dim = (c: Rgb): Rgb => [c[0] * k, c[1] * k, c[2] * k];
+    const top = Math.round(mid - s.h * half);
+    const bottom = Math.round(mid + s.h * half);
+    if (three) {
+      const cLow = pack(dim(LOW));
+      const cMid = pack(dim(MID));
+      const cHigh = pack(dim(HIGH));
+      const yMid = s.mid * half;
+      const yLow = s.low * half;
+      for (let y = top; y < bottom; y++) {
+        const d = Math.abs(y + 0.5 - mid);
+        px[y * W + x] = d <= yLow ? cLow : d <= yMid ? cMid : cHigh;
+      }
+    } else {
+      const c = pack(dim(s.color));
+      for (let y = top; y < bottom; y++) px[y * W + x] = c;
+    }
+  }
+}

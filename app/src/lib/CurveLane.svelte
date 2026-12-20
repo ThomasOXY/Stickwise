@@ -10,6 +10,7 @@
     x1,
     beat,
     height = 86,
+    overlay = false,
     onchange,
   }: {
     t: MixTransitionDoc;
@@ -21,6 +22,8 @@
     /** Play head. */
     beat: number;
     height?: number;
+    /** Drawn over the tracks: no background, grid or play head of its own. */
+    overlay?: boolean;
     /** New points; `done` when a gesture ends (save then). */
     onchange: (points: MixPoint[], done: boolean) => void;
   } = $props();
@@ -113,12 +116,14 @@
   const head = $derived(bx(beat));
 </script>
 
-<div class="lane" bind:clientWidth={w} style:height="{height}px">
+<div class="lane" class:overlay bind:clientWidth={w} style:height="{height}px">
   <svg bind:this={svg} width={w} {height} ondblclick={add} role="application" aria-label={tr(`planner.editor.lanes.${lane}`)}>
     <rect x="0" y="0" width={w} {height} fill="transparent" />
-    {#each bars as g, i (i)}
-      <line x1={g.x} x2={g.x} y1="0" y2={height} class:phrase={g.phrase} />
-    {/each}
+    {#if !overlay}
+      {#each bars as g, i (i)}
+        <line x1={g.x} x2={g.x} y1="0" y2={height} class:phrase={g.phrase} />
+      {/each}
+    {/if}
     <path d={path(other)} class="other {deck === 'a' ? 'b' : 'a'}" />
     <path d={path(points)} class="own {deck}" />
     {#each points as p, i (i)}
@@ -135,7 +140,7 @@
         <title>{tr("planner.editor.point", { lane: tr(`planner.editor.lanes.${lane}`), deck: deck.toUpperCase(), beat: p.beat, value: valueLabel(lane, p.value, words) })}</title>
       </circle>
     {/each}
-    {#if head >= 0 && head <= w}
+    {#if !overlay && head >= 0 && head <= w}
       <line class="head" x1={head} x2={head} y1="0" y2={height} />
     {/if}
   </svg>
@@ -149,6 +154,15 @@
     border-radius: 8px;
     background: var(--surface-2);
     overflow: hidden;
+  }
+  .lane.overlay {
+    background: color-mix(in srgb, var(--bg) 35%, transparent);
+    border-radius: 0;
+    overflow: visible;
+  }
+  .lane.overlay path.own {
+    stroke-width: 2.5;
+    filter: drop-shadow(0 0 2px rgb(0 0 0 / 0.9));
   }
   svg {
     display: block;
