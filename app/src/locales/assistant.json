@@ -57,7 +57,8 @@
       "declined": "Zrušeno",
       "expired": "Vypršelo"
     },
-    "showTrack": "Ukázat skladbu v knihovně"
+    "showTrack": "Ukázat skladbu v knihovně",
+    "quota": "Předplatné: 5 h {five} % · týden {week} %"
   },
   "en": {
     "title": "Assistant",
@@ -117,7 +118,8 @@
       "declined": "Cancelled",
       "expired": "Expired"
     },
-    "showTrack": "Show the track in the library"
+    "showTrack": "Show the track in the library",
+    "quota": "Subscription: 5 h {five}% · week {week}%"
   },
   "de": {
     "title": "Assistent",
@@ -177,6 +179,7 @@
       "declined": "Abgebrochen",
       "expired": "Abgelaufen"
     },
-    "showTrack": "Track in der Bibliothek zeigen"
+    "showTrack": "Track in der Bibliothek zeigen",
+    "quota": "Abo: 5 h {five} % · Woche {week} %"
   }
 }

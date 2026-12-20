@@ -5,3 +5,6 @@ pub mod acp;
 pub mod manager;
 pub mod mcp;
 pub mod tools;
+
+#[cfg(test)]
+mod live_test;

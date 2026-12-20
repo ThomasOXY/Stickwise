@@ -92,6 +92,15 @@
     window.addEventListener("pointerup", up);
   }
 
+  /** Plan usage from the adapter: the 5-hour and weekly meters. */
+  const usage = $derived.by(() => {
+    const pools = (assistant.quota as { pools?: { poolId: string; meters: { meterId: string; usedPercent: number }[] }[] } | null)?.pools;
+    const meters = pools?.find((p) => p.poolId === "plan")?.meters ?? [];
+    const five = meters.find((m) => m.meterId === "five_hour")?.usedPercent;
+    const week = meters.find((m) => m.meterId === "seven_day")?.usedPercent;
+    return five != null && week != null ? t("assistant.quota", { five: Math.round(five), week: Math.round(week) }) : "";
+  });
+
   const examples: Key[] = ["assistant.examples.one", "assistant.examples.two", "assistant.examples.three"];
 
   $effect(() => {
@@ -214,6 +223,7 @@
         <button class="btn primary icon" title={t("assistant.send")} onclick={send} disabled={!input.trim() || !assistant.ready}><Send size={14} /></button>
       {/if}
     </div>
+    {#if usage}<div class="usage dim">{usage}</div>{/if}
   {/if}
 </aside>
 
@@ -474,6 +484,10 @@
   textarea:focus {
     outline: none;
     border-color: var(--accent);
+  }
+  .usage {
+    padding: 0 12px 8px;
+    font-size: 11px;
   }
   .setup {
     padding: 18px 16px;
