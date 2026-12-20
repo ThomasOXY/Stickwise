@@ -5,7 +5,7 @@
   import { t, type Key } from "./i18n.svelte";
   import type { MixEditor } from "./mixEditor.svelte";
   import { snapBar, valueAt } from "./mixMath";
-  import { clampView, follow, rowOf, toSecs, toX, trackTime, zoomAt, type View } from "./studioMath";
+  import { clampView, followIn, rowOf, toSecs, toX, trackTime, zoomAt, type View } from "./studioMath";
   import { DETAIL_RATE, paintRegion } from "./waveform";
 
   let {
@@ -133,8 +133,8 @@
     const head = ed.position;
     if (!ed.playing || width <= 0) return;
     untrack(() => {
-      const next = follow(view, head, width);
-      if (next !== view) view = clampView(next, width, total, maxPxPerSec);
+      const next = followIn(view, head, width, total, maxPxPerSec);
+      if (next !== view) view = next;
     });
   });
 

@@ -47,6 +47,19 @@ export function follow(v: View, head: number, width: number): View {
   return { ...v, start: head - (width * 0.25) / v.pxPerSec };
 }
 
+/**
+ * `follow`, kept inside the set — and the very same view object when it
+ * would not move (head near an end that cannot scroll further, or the
+ * whole set in view), so 30 position updates a second do not re-render
+ * the arrangement.
+ */
+export function followIn(v: View, head: number, width: number, total: number, maxPxPerSec: number): View {
+  const next = follow(v, head, width);
+  if (next === v) return v;
+  const c = clampView(next, width, total, maxPxPerSec);
+  return Math.abs(c.start - v.start) < 1e-6 && Math.abs(c.pxPerSec - v.pxPerSec) < 1e-9 ? v : c;
+}
+
 /** Track position (seconds) of a segment at set time `secs`. */
 export const trackTime = (s: Seg, secs: number) => s.trackStart + (secs - s.setStart) * s.ratio;
 
