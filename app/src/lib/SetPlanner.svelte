@@ -1,9 +1,9 @@
 <script lang="ts">
   import { Check, LoaderCircle, Pause, Play, Route, Sparkles, Square, TrendingUp, TriangleAlert, Undo2, X } from "@lucide/svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
   import { onDestroy, untrack } from "svelte";
-  import { mix, type MixLoad } from "./api";
+  import { mix } from "./api";
+  import { MixEditor } from "./mixEditor.svelte";
   import MixStrip from "./MixStrip.svelte";
   import { cueTime, keyColor, time } from "./format";
   import { t, type Key } from "./i18n.svelte";
@@ -148,109 +148,32 @@
   }
 
 
-  // ---- listening: the whole set through the mix engine ----
-  let mixData = $state<MixLoad | null>(null);
-  let mixBusy = $state(false);
-  /** Set seconds being heard. */
-  let position = $state(0);
-  let playing = $state(false);
-  /** Transition being previewed (plan index) and where its preview stops. */
+  // ---- listening and editing: the set's mix, shared with the Mix view ----
+  const ed = new MixEditor();
+  onDestroy(() => ed.dispose());
+  const mixData = $derived(ed.data);
+  /** Plan transition being previewed. */
   let playingIdx = $state<number | null>(null);
-  let stopAt: number | null = null;
-  /** After a seek, positions from before it may still arrive: ignore them until one lands near here. */
-  let awaiting: number | null = null;
-
-  async function loadMix(regenerate = false) {
-    if (!set || pool < 2) {
-      mixData = null;
-      return;
-    }
-    mixBusy = true;
-    try {
-      mixData = await mix.load(set.id, { level, curve, regenerate });
-    } catch (e) {
-      mixData = null;
-      app.error = t("planner.mix.error", { error: String(e) });
-    } finally {
-      mixBusy = false;
-    }
-  }
-  let mixSet: number | undefined;
+  $effect(() => {
+    if (!ed.playing) playingIdx = null;
+  });
   $effect(() => {
     const id = set?.id;
     void set?.trackIds.length;
     untrack(() => {
-      if (id !== mixSet) {
-        // Another set: the old one stops, the play head starts over.
-        mixSet = id;
-        mix.stop();
-        playing = false;
-        playingIdx = null;
-        stopAt = awaiting = null;
-        position = 0;
-      }
-      loadMix();
+      if (!set || pool < 2) ed.reset(id ?? null);
+      else ed.load(set.id, { level, curve });
     });
   });
 
-  function stopPreview() {
-    mix.pause();
-    playing = false;
-    playingIdx = null;
-    stopAt = null;
-  }
-
-  const offs = [
-    listen<number>("mix:position", (e) => {
-      if (awaiting != null) {
-        if (Math.abs(e.payload - awaiting) > 1.5) return;
-        awaiting = null;
-      }
-      position = e.payload;
-      if (stopAt != null && position >= stopAt) stopPreview();
-    }),
-    listen("mix:ended", () => {
-      playing = false;
-      playingIdx = null;
-      stopAt = null;
-    }),
-    listen<string>("mix:error", (e) => (app.error = t("planner.mix.error", { error: e.payload }))),
-    listen<number>("mix:levels", (e) => {
-      if (e.payload === set?.id) loadMix();
-    }),
-  ];
-  onDestroy(() => {
-    offs.forEach((off) => off.then((f) => f()));
-    mix.stop();
-  });
-
-  async function playFrom(secs: number) {
-    if (!set) return;
-    position = secs;
-    awaiting = secs;
-    try {
-      await mix.play(set.id, secs);
-      playing = true;
-    } catch (e) {
-      app.error = t("planner.mix.error", { error: String(e) });
-    }
-  }
-
   function togglePlay() {
-    if (playing) return stopPreview();
     playingIdx = null;
-    stopAt = null;
-    playFrom(mixData && position >= mixData.timeline.total - 0.5 ? 0 : position);
+    ed.toggle();
   }
 
   function seekTo(secs: number) {
-    position = secs;
     playingIdx = null;
-    stopAt = null;
-    if (playing) {
-      awaiting = secs;
-      mix.seek(secs);
-    }
+    ed.seek(secs);
   }
 
   /** Why a plan transition can't be previewed: a track is missing, or the suggested order is not applied. */
@@ -267,15 +190,16 @@
 
   /** Play a transition from 8 bars before to 8 bars after. */
   function preview(i: number) {
-    if (playingIdx === i) return stopPreview();
+    if (playingIdx === i) {
+      ed.pause();
+      playingIdx = null;
+      return;
+    }
     const tr = plan?.transitions[i];
     const k = tr ? mixIndex(tr) : -1;
-    if (!mixData || k < 0) return;
-    const [s, e] = mixData.timeline.transitions[k];
-    const bars8 = (32 * 60) / (mixData.doc.tracks[k].bpm || 120);
+    if (k < 0) return;
     playingIdx = i;
-    stopAt = e + bars8;
-    playFrom(Math.max(0, s - bars8));
+    ed.preview(k);
   }
 
   const warnings = $derived.by(() => {
@@ -408,10 +332,10 @@
     {#if mixData}
       <div class="mixbar">
         <button class="btn" onclick={togglePlay} title={t("planner.mix.playHint")}>
-          {#if playing}<Pause size={14} /> {t("planner.mix.pause")}{:else}<Play size={13} fill="currentColor" /> {position > 0.5 ? t("planner.mix.resume") : t("planner.mix.play")}{/if}
+          {#if ed.playing}<Pause size={14} /> {t("planner.mix.pause")}{:else}<Play size={13} fill="currentColor" /> {ed.position > 0.5 ? t("planner.mix.resume") : t("planner.mix.play")}{/if}
         </button>
         <div class="strip">
-          <MixStrip timeline={mixData.timeline} titles={mixData.doc.tracks.map((x) => x.title)} {position} onseek={seekTo} />
+          <MixStrip timeline={mixData.timeline} titles={mixData.doc.tracks.map((x) => x.title)} position={ed.position} onseek={seekTo} />
         </div>
       </div>
       {#if warnings.length}
@@ -419,7 +343,7 @@
           {#each warnings as w}<li><TriangleAlert size={12} /> {w}</li>{/each}
         </ul>
       {/if}
-    {:else if mixBusy}
+    {:else if ed.busy}
       <p class="sub mixload"><LoaderCircle size={13} class="spin" /> {t("planner.mix.loading")}</p>
     {/if}
     {#if !plan}
