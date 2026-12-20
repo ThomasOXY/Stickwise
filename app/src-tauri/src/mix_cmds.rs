@@ -225,6 +225,7 @@ fn build(app: &AppHandle, set_id: i64, params: Params, regenerate: bool) -> CmdR
         .map(|(t, gain_db)| MixTrack {
             id: t.id,
             title: t.title.clone(),
+            artist: t.artist.clone(),
             path: t.path.clone(),
             bpm: t.bpm,
             beats: track_beats(app, t),

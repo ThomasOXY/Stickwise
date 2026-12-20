@@ -140,6 +140,8 @@ pub enum TempoMode {
 pub struct MixTrack {
     pub id: i64,
     pub title: String,
+    #[serde(default)]
+    pub artist: String,
     pub path: String,
     /// The track's own tempo.
     pub bpm: f64,

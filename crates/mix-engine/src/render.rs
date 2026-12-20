@@ -509,6 +509,7 @@ pub(crate) mod tests {
         MixTrack {
             id: 0,
             title: name.into(),
+            artist: String::new(),
             path: path.display().to_string(),
             bpm: 120.0,
             beats: (0..40).map(|k| (k * 500, (k % 4 + 1) as u16)).collect(),

@@ -10,6 +10,7 @@ pub mod deck;
 pub mod decode;
 pub mod doc;
 pub mod dsp;
+pub mod export;
 pub mod loudness;
 pub mod player;
 pub mod render;
@@ -25,4 +26,8 @@ pub enum EngineError {
     Decode(String),
     #[error("audio device: {0}")]
     Device(String),
+    #[error("stopped")]
+    Stopped,
+    #[error("cannot write {0}")]
+    Write(String),
 }
