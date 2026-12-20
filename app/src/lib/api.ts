@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { DeckCurves, MixTrack, MixTransitionDoc } from "./mixMath";
 
 export interface StickInfo {
   path: string;
@@ -503,23 +504,7 @@ export const api = {
 
 // ---- Set Mix (crates/mix-engine via app/src-tauri/src/mix_cmds.rs) ----
 
-export interface MixTrack {
-  id: number;
-  title: string;
-  path: string;
-  bpm: number;
-  duration: number;
-  gainDb: number;
-}
-
-export interface MixTransitionDoc {
-  technique: string;
-  startAtBeat: number;
-  cueInBeat: number;
-  bars: number;
-  tempoMode: "hold" | "native" | "ramp";
-  edited: boolean;
-}
+export type { MixTrack, MixTransitionDoc } from "./mixMath";
 
 export interface MixSegment {
   track: number;
@@ -532,6 +517,8 @@ export interface MixTimeline {
   /** Set seconds [start, end] of each transition. */
   transitions: [number, number][];
   total: number;
+  /** The set tempo while each track plays. */
+  setBpm: number[];
 }
 
 export type MixIssue =
@@ -553,4 +540,9 @@ export const mix = {
   pause: () => invoke<void>("mix_pause"),
   seek: (secs: number) => invoke<void>("mix_seek", { secs }),
   stop: () => invoke<void>("mix_stop"),
+  saveTransition: (setId: number, index: number, transition: MixTransitionDoc) =>
+    invoke<MixLoad>("mix_save_transition", { setId, index, transition }),
+  curvesFor: (technique: string, bars: number, keyBeat: number | null) =>
+    invoke<[DeckCurves, DeckCurves]>("mix_curves_for", { technique, bars, keyBeat }),
+  loop: (start: number | null, end: number | null) => invoke<void>("mix_loop", { start, end }),
 };
