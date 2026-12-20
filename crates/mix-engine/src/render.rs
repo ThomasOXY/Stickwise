@@ -1,0 +1,401 @@
+//! The whole set as audio: one renderer for listening and for export, so
+//! both sound the same.
+//!
+//! Per deck: stretch → level gain → isolator → filter → fader → echo (after
+//! the fader, so an echo out keeps ringing). The decks are summed and go
+//! through the limiter. Curves are read every block at the outgoing
+//! track's beat.
+
+use std::path::Path;
+
+use crate::EngineError;
+use crate::beats::BeatMap;
+use crate::deck::Deck;
+use crate::doc::{DeckState, MixDoc};
+use crate::dsp::echo::Echo;
+use crate::dsp::filter::DjFilter;
+use crate::dsp::isolator::Isolator;
+use crate::dsp::limiter::Limiter;
+use crate::dsp::db_to_gain;
+use crate::timeline::{Timeline, beat_map};
+
+/// A seek starts this much earlier and throws it away, so filters, echo and
+/// stretcher are warm and the seek sounds like playing through.
+pub const PREROLL_SECS: f64 = 2.0;
+/// Decks are opened this long before they come in.
+const OPEN_AHEAD_SECS: f64 = 3.0;
+/// Curves are read once per block.
+const BLOCK: usize = 64;
+
+/// One playing segment's deck and effects.
+struct Chain {
+    segment: usize,
+    deck: Option<Deck>,
+    iso: Isolator,
+    filter: DjFilter,
+    echo: Echo,
+    volume: f32,
+    /// The deck was positioned for this set frame (opened ahead of time).
+    started: bool,
+}
+
+pub struct Renderer {
+    doc: MixDoc,
+    timeline: Timeline,
+    maps: Vec<BeatMap>,
+    rate: u32,
+    /// Set frame of the next output frame.
+    pos: u64,
+    chains: Vec<Chain>,
+    limiter: Limiter,
+    buf: Vec<f32>,
+    /// Files that could not be opened (track index), each reported once.
+    pub failed: Vec<(usize, String)>,
+}
+
+impl Renderer {
+    pub fn new(doc: MixDoc, out_rate: u32) -> Result<Renderer, EngineError> {
+        if doc.tracks.is_empty() {
+            return Err(EngineError::Open("empty set".into()));
+        }
+        let timeline = Timeline::build(&doc);
+        let maps = doc.tracks.iter().map(beat_map).collect();
+        Ok(Renderer {
+            doc,
+            timeline,
+            maps,
+            rate: out_rate,
+            pos: 0,
+            chains: Vec::new(),
+            limiter: Limiter::new(out_rate as f32),
+            buf: vec![0.0; BLOCK * 2],
+            failed: Vec::new(),
+        })
+    }
+
+    pub fn timeline(&self) -> &Timeline {
+        &self.timeline
+    }
+
+    pub fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    /// Set time of the next frame (seconds).
+    pub fn position(&self) -> f64 {
+        self.pos as f64 / self.rate as f64
+    }
+
+    fn frame(&self, secs: f64) -> u64 {
+        (secs.max(0.0) * self.rate as f64).round() as u64
+    }
+
+    /// Jump to a set time; the next frame rendered is that moment.
+    pub fn seek(&mut self, set_secs: f64) {
+        self.chains.clear();
+        self.limiter.reset();
+        let target = self.frame(set_secs);
+        self.pos = self.frame(set_secs - PREROLL_SECS).min(target);
+        let mut scratch = vec![0.0; BLOCK * 2];
+        while self.pos < target {
+            let n = ((target - self.pos) as usize).min(BLOCK);
+            self.render_block(&mut scratch[..n * 2]);
+        }
+    }
+
+    /// Swap in an edited set, keeping the position.
+    pub fn update_doc(&mut self, doc: MixDoc) {
+        let at = self.position();
+        self.maps = doc.tracks.iter().map(beat_map).collect();
+        self.timeline = Timeline::build(&doc);
+        self.doc = doc;
+        self.seek(at);
+    }
+
+    fn total_frames(&self) -> u64 {
+        self.frame(self.timeline.total)
+    }
+
+    /// Render the next frames (interleaved stereo); returns how many, 0 once
+    /// the set (and any echo tail) is over.
+    pub fn render(&mut self, out: &mut [f32]) -> usize {
+        let frames = out.len() / 2;
+        let mut done = 0;
+        while done < frames {
+            if self.pos >= self.total_frames() && !self.chains.iter().any(|c| c.echo.ringing()) {
+                break;
+            }
+            let n = (frames - done).min(BLOCK);
+            self.render_block(&mut out[done * 2..(done + n) * 2]);
+            done += n;
+        }
+        done
+    }
+
+    /// Deck state for a segment at set time `t`: its incoming transition's
+    /// B curves until that transition ends, its outgoing one's A curves from
+    /// when that one starts, neutral between. Beats are counted in the
+    /// outgoing track of the transition concerned.
+    fn deck_state(&self, segment: usize, t: f64) -> DeckState {
+        let k = self.timeline.segments[segment].track;
+        if k > 0 {
+            if let Some(&(_, end)) = self.timeline.transitions.get(k - 1) {
+                if t < end {
+                    return self.transition_beat(k - 1, t).map_or(DeckState::NEUTRAL, |b| self.doc.transitions[k - 1].b.at(b));
+                }
+            }
+        }
+        if let Some(&(start, _)) = self.timeline.transitions.get(k) {
+            if t >= start {
+                return self.transition_beat(k, t).map_or(DeckState::NEUTRAL, |b| self.doc.transitions[k].a.at(b));
+            }
+        }
+        DeckState::NEUTRAL
+    }
+
+    /// Beat within transition `k` (from its start) at set time `t`.
+    fn transition_beat(&self, k: usize, t: f64) -> Option<f64> {
+        let seg = self.timeline.segments.iter().find(|s| s.track == k)?;
+        let ms = seg.track_time(t) * 1000.0;
+        Some(self.maps[k].beat_at(ms) - self.doc.transitions[k].start_at_beat)
+    }
+
+    fn open(&mut self, segment: usize, at_set: f64) -> Chain {
+        let seg = self.timeline.segments[segment].clone();
+        let track = &self.doc.tracks[seg.track];
+        let rate = self.rate as f32;
+        let deck = match Deck::new(Path::new(&track.path), self.rate) {
+            Ok(mut d) => match d.seek(seg.track_time(at_set.max(seg.set_start)), seg.ratio) {
+                Ok(()) => Some(d),
+                Err(e) => {
+                    self.fail(seg.track, e);
+                    None
+                }
+            },
+            Err(e) => {
+                self.fail(seg.track, e);
+                None
+            }
+        };
+        Chain {
+            segment,
+            deck,
+            iso: Isolator::new(rate),
+            filter: DjFilter::new(rate),
+            echo: Echo::new(rate),
+            volume: self.deck_state(segment, at_set.max(seg.set_start)).volume,
+            started: at_set > seg.set_start,
+        }
+    }
+
+    fn fail(&mut self, track: usize, e: EngineError) {
+        if !self.failed.iter().any(|f| f.0 == track) {
+            self.failed.push((track, e.to_string()));
+        }
+    }
+
+    fn render_block(&mut self, out: &mut [f32]) {
+        out.fill(0.0);
+        let frames = out.len() / 2;
+        let t0 = self.position();
+        let t1 = (self.pos + frames as u64) as f64 / self.rate as f64;
+
+        // Open decks coming in soon (positioned at their start), and the ones
+        // already playing (after a seek).
+        for s in 0..self.timeline.segments.len() {
+            let seg = &self.timeline.segments[s];
+            let soon = seg.set_start < t1 + OPEN_AHEAD_SECS && seg.set_end > t0;
+            if soon && !self.chains.iter().any(|c| c.segment == s) {
+                let chain = self.open(s, t0);
+                self.chains.push(chain);
+            }
+        }
+
+        let bpm_of = |track: usize, tl: &Timeline| tl.set_bpm.get(track).copied().unwrap_or(120.0);
+        let mut chains = std::mem::take(&mut self.chains);
+        for c in &mut chains {
+            let seg = self.timeline.segments[c.segment].clone();
+            // Frames of this block inside the segment.
+            let from = if seg.set_start > t0 { self.frame(seg.set_start).saturating_sub(self.pos) as usize } else { 0 };
+            let to = if seg.set_end < t1 { self.frame(seg.set_end).saturating_sub(self.pos) as usize } else { frames };
+            let (from, to) = (from.min(frames), to.min(frames));
+            let st = self.deck_state(c.segment, (t0 + t1) / 2.0);
+            let gain = db_to_gain(self.doc.tracks[seg.track].gain_db);
+            let buf = &mut self.buf[..frames * 2];
+            buf.fill(0.0);
+            if from < to {
+                if let Some(deck) = c.deck.as_mut() {
+                    if !c.started {
+                        c.started = true;
+                    }
+                    deck.render(&mut buf[from * 2..to * 2], seg.ratio);
+                }
+                for v in buf.iter_mut() {
+                    *v *= gain;
+                }
+                c.iso.process(buf, st.low, st.mid, st.high);
+                c.filter.process(buf, st.filter);
+                let (v0, v1) = (c.volume, st.volume);
+                let n = frames as f32;
+                for (i, f) in buf.chunks_exact_mut(2).enumerate() {
+                    let g = v0 + (v1 - v0) * (i + 1) as f32 / n;
+                    f[0] *= g;
+                    f[1] *= g;
+                }
+                c.volume = v1;
+            }
+            let beat_secs = 60.0 / bpm_of(seg.track, &self.timeline) as f32;
+            let send = if from < to { st.echo } else { 0.0 };
+            c.echo.process(buf, send, beat_secs);
+            for (o, v) in out.iter_mut().zip(buf.iter()) {
+                *o += *v;
+            }
+        }
+        // Done with segments that ended and stopped ringing.
+        chains.retain(|c| self.timeline.segments[c.segment].set_end > t1 || c.echo.ringing());
+        self.chains = chains;
+        self.limiter.process(out);
+        self.pos += frames as u64;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decode::tests::write_wav;
+    use crate::doc::{MixTrack, MixTransition, TempoMode};
+    use crate::technique::curves_for;
+    use analysis::set_planner::Technique;
+
+    const RATE: u32 = 44_100;
+
+    /// 20 s of a sine at `freq`, beats at 120 BPM.
+    fn tone(dir: &Path, name: &str, freq: f32) -> MixTrack {
+        let path = dir.join(name);
+        write_wav(&path, 2, RATE * 20, |i, _| (i as f32 * freq * std::f32::consts::TAU / RATE as f32).sin() * 0.3);
+        MixTrack {
+            id: 0,
+            title: name.into(),
+            path: path.display().to_string(),
+            bpm: 120.0,
+            beats: (0..40).map(|k| (k * 500, (k % 4 + 1) as u16)).collect(),
+            duration: 20.0,
+            gain_db: 0.0,
+            start_beat: 0.0,
+        }
+    }
+
+    fn doc(dir: &Path) -> MixDoc {
+        let (a, b) = curves_for(Technique::LongBlend, 4, None);
+        MixDoc {
+            tracks: vec![tone(dir, "a.wav", 220.0), tone(dir, "b.wav", 330.0)],
+            transitions: vec![MixTransition {
+                technique: "long-blend".into(),
+                start_at_beat: 16.0, // 8 s
+                cue_in_beat: 0.0,
+                bars: 4, // 16 beats = 8 s
+                tempo_mode: TempoMode::Hold,
+                a,
+                b,
+                edited: false,
+            }],
+        }
+    }
+
+    fn render_all(r: &mut Renderer) -> Vec<f32> {
+        let mut all = Vec::new();
+        let mut chunk = vec![0.0; 1024 * 2];
+        loop {
+            let n = r.render(&mut chunk);
+            if n == 0 {
+                break;
+            }
+            all.extend_from_slice(&chunk[..n * 2]);
+        }
+        all
+    }
+
+    /// Strength of `freq` in a stretch of left-channel frames (Goertzel).
+    fn power(frames: &[f32], freq: f32) -> f32 {
+        let w = 2.0 * std::f32::consts::PI * freq / RATE as f32;
+        let (mut s1, mut s2) = (0.0f32, 0.0f32);
+        let l: Vec<f32> = frames.iter().step_by(2).copied().collect();
+        for x in &l {
+            let s0 = x + 2.0 * w.cos() * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        ((s1 * s1 + s2 * s2 - 2.0 * w.cos() * s1 * s2).sqrt()) / l.len() as f32
+    }
+
+    fn second(all: &[f32], at: f32) -> &[f32] {
+        let i = (at * RATE as f32) as usize * 2;
+        &all[i..i + RATE as usize * 2]
+    }
+
+    #[test]
+    fn plays_the_set_through_the_transition() {
+        let d = tempfile::tempdir().unwrap();
+        let mut r = Renderer::new(doc(d.path()), RATE).unwrap();
+        // 8 s of A, 8 s blend, then B from its 8th second to its end (20 s).
+        assert!((r.timeline().total - 28.0).abs() < 1e-9);
+        let all = render_all(&mut r);
+        assert!((all.len() as f64 / 2.0 / RATE as f64 - 28.0).abs() < 0.01);
+        let (a, b) = (220.0, 330.0);
+        assert!(power(second(&all, 3.0), a) > 10.0 * power(second(&all, 3.0), b));
+        assert!(power(second(&all, 20.0), b) > 10.0 * power(second(&all, 20.0), a));
+        // Halfway through the blend both play.
+        let mid = second(&all, 11.5);
+        assert!(power(mid, a) > 0.02 && power(mid, b) > 0.02);
+        assert!(all.iter().all(|v| v.abs() <= crate::dsp::limiter::CEILING + 1e-6));
+    }
+
+    #[test]
+    fn seeking_sounds_like_playing_through() {
+        let d = tempfile::tempdir().unwrap();
+        let mut r = Renderer::new(doc(d.path()), RATE).unwrap();
+        let all = render_all(&mut r);
+        for at in [0.5, 5.0, 9.0, 12.25, 15.9, 19.0, 26.0] {
+            r.seek(at);
+            let mut got = vec![0.0; RATE as usize * 2];
+            r.render(&mut got);
+            let want = second(&all, at as f32);
+            let diff: f32 = got.iter().zip(want).map(|(g, w)| (g - w) * (g - w)).sum::<f32>() / got.len() as f32;
+            let db = 10.0 * diff.max(1e-20).log10();
+            assert!(db < -50.0, "at {at}: {db} dB");
+        }
+    }
+
+    #[test]
+    fn seeking_a_stretched_track_keeps_its_level() {
+        let d = tempfile::tempdir().unwrap();
+        let mut doc = doc(d.path());
+        // B at 124 BPM, held at 120: stretched by 3 %.
+        doc.tracks[1].bpm = 124.0;
+        doc.tracks[1].beats = (0..41).map(|k| ((k as f64 * 60_000.0 / 124.0).round() as u32, (k % 4 + 1) as u16)).collect();
+        let mut r = Renderer::new(doc, RATE).unwrap();
+        let all = render_all(&mut r);
+        for at in [12.25, 19.0, 24.0] {
+            r.seek(at);
+            let mut got = vec![0.0; RATE as usize * 2];
+            r.render(&mut got);
+            let want = second(&all, at as f32);
+            let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt();
+            let db = 20.0 * (rms(&got) / rms(want)).log10();
+            assert!(db.abs() < 0.5, "at {at}: {db} dB");
+            assert!((power(&got, 330.0) / power(want, 330.0) - 1.0).abs() < 0.1, "at {at}");
+        }
+    }
+
+    #[test]
+    fn missing_file_plays_silence_and_is_reported() {
+        let d = tempfile::tempdir().unwrap();
+        let mut doc = doc(d.path());
+        doc.tracks[1].path = "/nope/b.wav".into();
+        let mut r = Renderer::new(doc, RATE).unwrap();
+        let all = render_all(&mut r);
+        assert!(!all.is_empty());
+        assert_eq!(r.failed.len(), 1);
+        assert_eq!(r.failed[0].0, 1);
+    }
+}
