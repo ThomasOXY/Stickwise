@@ -83,7 +83,9 @@ fn consume(shared: &Shared, ring: &mut Consumer<f32>, out: &mut [f32], channels:
                 f[2..].fill(0.0);
             }
         }
-        if n < frames && !shared.finished.load(Ordering::Acquire) {
+        // Short of audio mid-play is a dropout; right after a start or seek
+        // (nothing played yet) the ring is still filling.
+        if n < frames && !shared.finished.load(Ordering::Acquire) && shared.played.load(Ordering::Acquire) > 0 {
             shared.underruns.fetch_add(1, Ordering::Relaxed);
         }
         shared.played.fetch_add(n as u64, Ordering::Release);
