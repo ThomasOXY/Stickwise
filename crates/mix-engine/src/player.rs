@@ -17,8 +17,9 @@ use crate::EngineError;
 use crate::doc::MixDoc;
 use crate::render::Renderer;
 
-/// Audio rendered ahead of what is heard.
-const AHEAD_SECS: f64 = 0.5;
+/// Audio rendered ahead of what is heard: covers a deck opening on a disk
+/// that has to spin up.
+const AHEAD_SECS: f64 = 1.0;
 const POSITION_EVERY: Duration = Duration::from_millis(33);
 const CHUNK: usize = 1024;
 
@@ -49,6 +50,8 @@ struct Shared {
     underruns: AtomicU32,
     /// The renderer has nothing more; what is left in the ring is the end.
     finished: AtomicBool,
+    /// The output device failed (unplugged …); set by its error callback.
+    device_failed: AtomicBool,
 }
 
 /// The audio callback's work: copy stereo frames out of the ring into
@@ -147,7 +150,7 @@ impl Pump {
             Cmd::Seek(s) => self.seek(s),
             Cmd::Update(doc) => {
                 let at = self.position();
-                self.renderer.update_doc(doc);
+                self.renderer.set_doc(doc);
                 self.seek(at);
             }
             Cmd::Stop => {}
@@ -194,7 +197,11 @@ impl Pump {
             on_event(PlayerEvent::Position { secs: self.position() });
         }
         for (track, e) in std::mem::take(&mut self.renderer.failed) {
-            on_event(PlayerEvent::Error(format!("track {track}: {e}")));
+            on_event(PlayerEvent::Error(format!("{}: {e}", self.renderer.title(track))));
+        }
+        if self.shared.device_failed.swap(false, Ordering::AcqRel) {
+            self.shared.playing.store(false, Ordering::Release);
+            on_event(PlayerEvent::Error("audio output device".into()));
         }
     }
 }
@@ -235,13 +242,23 @@ impl Player {
                     let shared = Arc::new(Shared::default());
                     let (prod, mut cons) = ring(rate);
                     let cb_shared = shared.clone();
+                    let err_shared = shared.clone();
                     let stream = device
                         .build_output_stream(
                             config,
                             move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
                                 consume(&cb_shared, &mut cons, out, channels)
                             },
-                            |e| eprintln!("set mix audio: {e}"),
+                            move |e: cpal::Error| {
+                                eprintln!("set mix audio: {e}");
+                                // Dropouts and a changed default device are survivable.
+                                if !matches!(
+                                    e.kind(),
+                                    cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::DeviceChanged
+                                ) {
+                                    err_shared.device_failed.store(true, Ordering::Release);
+                                }
+                            },
                             None,
                         )
                         .map_err(|e| EngineError::Device(e.to_string()))?;
@@ -380,11 +397,9 @@ mod tests {
             pump.fill();
             std::thread::sleep(Duration::from_millis(2));
         }
-        // Pause so nothing is heard while the seek happens, then go.
-        pump.handle(Cmd::Pause);
+        // Seek while playing: once it returns, the ring holds nothing old.
         pump.seek(20.0);
         heard.lock().unwrap().clear();
-        pump.handle(Cmd::Play);
         for _ in 0..100 {
             pump.fill();
             std::thread::sleep(Duration::from_millis(2));

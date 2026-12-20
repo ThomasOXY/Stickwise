@@ -106,10 +106,21 @@ impl Renderer {
     /// Swap in an edited set, keeping the position.
     pub fn update_doc(&mut self, doc: MixDoc) {
         let at = self.position();
+        self.set_doc(doc);
+        self.seek(at);
+    }
+
+    /// Swap in an edited set without repositioning; the caller seeks next.
+    pub fn set_doc(&mut self, doc: MixDoc) {
         self.maps = doc.tracks.iter().map(beat_map).collect();
         self.timeline = Timeline::build(&doc);
         self.doc = doc;
-        self.seek(at);
+        self.chains.clear();
+    }
+
+    /// Title of a track of the set, for messages.
+    pub fn title(&self, track: usize) -> &str {
+        self.doc.tracks.get(track).map_or("?", |t| t.title.as_str())
     }
 
     fn total_frames(&self) -> u64 {

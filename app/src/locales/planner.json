@@ -154,11 +154,12 @@
         "few": "{count} skladby chybí na disku, set hraje bez nich",
         "other": "{count} skladeb chybí na disku, set hraje bez nich"
       },
-      "stretchHigh": "Přechod {n}: skladba se natahuje o {percent} %",
+      "stretchHigh": "{from} → {to}: skladba se natahuje o {percent} %",
       "noGrid": "{title}: bez beat gridu, hraje bez srovnání tempa",
-      "overlap": "Přechod {n} by začal dřív, než skončí předchozí; posunuto",
+      "overlap": "{from} → {to}: přechod posunut, aby nezačal dřív, než skončí předchozí",
       "applyFirst": "Nejdřív použij navržené pořadí, pak si přechody poslechneš",
-      "error": "Mix nejde přehrát: {error}"
+      "error": "Mix nejde přehrát: {error}",
+      "trackMissing": "Skladba chybí na disku, přechod se nedá přehrát"
     }
   },
   "en": {
@@ -305,11 +306,12 @@
         "one": "{count} track is missing on disk; the set plays without it",
         "other": "{count} tracks are missing on disk; the set plays without them"
       },
-      "stretchHigh": "Transition {n}: the track is stretched by {percent} %",
+      "stretchHigh": "{from} → {to}: the track is stretched by {percent} %",
       "noGrid": "{title}: no beat grid, plays without tempo matching",
-      "overlap": "Transition {n} would start before the previous one ends; moved",
+      "overlap": "{from} → {to}: moved so it does not start before the previous transition ends",
       "applyFirst": "Apply the suggested order first, then listen to the transitions",
-      "error": "Cannot play the mix: {error}"
+      "error": "Cannot play the mix: {error}",
+      "trackMissing": "A track is missing on disk; this transition can't be played"
     }
   },
   "de": {
@@ -456,11 +458,12 @@
         "one": "{count} Track fehlt auf der Platte; das Set spielt ohne ihn",
         "other": "{count} Tracks fehlen auf der Platte; das Set spielt ohne sie"
       },
-      "stretchHigh": "Übergang {n}: der Track wird um {percent} % gestreckt",
+      "stretchHigh": "{from} → {to}: der Track wird um {percent} % gestreckt",
       "noGrid": "{title}: kein Beatgrid, spielt ohne Tempoangleichung",
-      "overlap": "Übergang {n} würde vor dem Ende des vorigen beginnen; verschoben",
+      "overlap": "{from} → {to}: verschoben, damit er nicht vor dem Ende des vorigen Übergangs beginnt",
       "applyFirst": "Übernimm zuerst die vorgeschlagene Reihenfolge, dann kannst du die Übergänge anhören",
-      "error": "Der Mix lässt sich nicht abspielen: {error}"
+      "error": "Der Mix lässt sich nicht abspielen: {error}",
+      "trackMissing": "Ein Track fehlt auf der Platte; dieser Übergang lässt sich nicht abspielen"
     }
   }
 }

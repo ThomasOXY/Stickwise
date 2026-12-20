@@ -157,6 +157,8 @@
   /** Transition being previewed (plan index) and where its preview stops. */
   let playingIdx = $state<number | null>(null);
   let stopAt: number | null = null;
+  /** After a seek, positions from before it may still arrive: ignore them until one lands near here. */
+  let awaiting: number | null = null;
 
   async function loadMix(regenerate = false) {
     if (!set || pool < 2) {
@@ -173,10 +175,22 @@
       mixBusy = false;
     }
   }
+  let mixSet: number | undefined;
   $effect(() => {
-    void set?.id;
+    const id = set?.id;
     void set?.trackIds.length;
-    untrack(() => loadMix());
+    untrack(() => {
+      if (id !== mixSet) {
+        // Another set: the old one stops, the play head starts over.
+        mixSet = id;
+        mix.stop();
+        playing = false;
+        playingIdx = null;
+        stopAt = awaiting = null;
+        position = 0;
+      }
+      loadMix();
+    });
   });
 
   function stopPreview() {
@@ -188,6 +202,10 @@
 
   const offs = [
     listen<number>("mix:position", (e) => {
+      if (awaiting != null) {
+        if (Math.abs(e.payload - awaiting) > 1.5) return;
+        awaiting = null;
+      }
       position = e.payload;
       if (stopAt != null && position >= stopAt) stopPreview();
     }),
@@ -209,6 +227,7 @@
   async function playFrom(secs: number) {
     if (!set) return;
     position = secs;
+    awaiting = secs;
     try {
       await mix.play(set.id, secs);
       playing = true;
@@ -228,7 +247,16 @@
     position = secs;
     playingIdx = null;
     stopAt = null;
-    if (playing) mix.seek(secs);
+    if (playing) {
+      awaiting = secs;
+      mix.seek(secs);
+    }
+  }
+
+  /** Why a plan transition can't be previewed: a track is missing, or the suggested order is not applied. */
+  function previewBlock(tr: Transition): string {
+    const ids = new Set(mixData?.doc.tracks.map((x) => x.id) ?? []);
+    return ids.has(tr.from) && ids.has(tr.to) ? t("planner.mix.applyFirst") : t("planner.mix.trackMissing");
   }
 
   /** Index of a plan transition in the mix (they differ while a suggested order is not applied). */
@@ -254,10 +282,11 @@
     if (!mixData) return [] as string[];
     const w: string[] = [];
     if (mixData.missing.length) w.push(t("planner.mix.missing", { count: mixData.missing.length }));
+    const name = (k: number) => mixData!.doc.tracks[k]?.title || "?";
     for (const i of mixData.issues) {
-      if (i.kind === "stretchHigh") w.push(t("planner.mix.stretchHigh", { n: i.transition + 1, percent: Math.abs(i.percent).toFixed(1) }));
-      else if (i.kind === "noGrid") w.push(t("planner.mix.noGrid", { title: mixData.doc.tracks[i.track]?.title ?? "?" }));
-      else w.push(t("planner.mix.overlap", { n: i.transition + 1 }));
+      if (i.kind === "stretchHigh") w.push(t("planner.mix.stretchHigh", { from: name(i.transition), to: name(i.transition + 1), percent: Math.abs(i.percent).toFixed(1) }));
+      else if (i.kind === "noGrid") w.push(t("planner.mix.noGrid", { title: name(i.track) }));
+      else w.push(t("planner.mix.overlap", { from: name(i.transition), to: name(i.transition + 1) }));
     }
     return w;
   });
@@ -459,7 +488,7 @@
               </button>
               <span class="tech" style:--c={TECH_COLOR[tr.technique] ?? "var(--text-2)"}>{tr.techniqueName}</span>
               <span class="from">{t("planner.fromTime", { time: cueTime(tr.startAtMs) })}</span>
-              <button class="prev" class:on={playingIdx === i} onclick={() => preview(i)} disabled={mixIndex(tr) < 0} title={mixIndex(tr) < 0 ? t("planner.mix.applyFirst") : t("planner.previewHint")} aria-label={t("planner.preview")}>
+              <button class="prev" class:on={playingIdx === i} onclick={() => preview(i)} disabled={mixIndex(tr) < 0} title={mixIndex(tr) < 0 ? previewBlock(tr) : t("planner.previewHint")} aria-label={t("planner.preview")}>
                 {#if playingIdx === i}<Square size={10} fill="currentColor" />{:else}<Play size={10} fill="currentColor" />{/if}
               </button>
             </div>

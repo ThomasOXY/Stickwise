@@ -87,6 +87,19 @@ fn hidden(p: &Path) -> bool {
         .is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
 
+/// Mixed In Key energy from a file's tags (1..=10, 0 = none).
+fn energy_of(tag: &lofty::tag::Tag, path: &Path) -> u8 {
+    let get = |k: ItemKey| tag.get_string(k).map(str::trim).unwrap_or_default().to_string();
+    let comment = tag.comment().map(|c| c.trim().to_string()).unwrap_or_default();
+    crate::mik::energy_from_tags(&comment, &get(ItemKey::ContentGroup), &get(ItemKey::Label), &energy_level(path))
+}
+
+/// Only the Mixed In Key energy of a file; `None` when its tags can't be read.
+pub fn read_energy(path: &Path) -> Option<u8> {
+    let f = lofty::read_from_path(path).ok()?;
+    Some(f.primary_tag().or_else(|| f.first_tag()).map_or(0, |tag| energy_of(tag, path)))
+}
+
 /// The `TXXX:EnergyLevel` frame Mixed In Key writes into ID3v2 tags, if
 /// any. lofty keeps user frames it does not know out of the generic tag, so
 /// the ID3v2 tag is read on its own (MP3, WAV, AIFF carry one).
@@ -149,12 +162,7 @@ pub fn read_track(path: &Path) -> NewTrack {
                 .find_map(|k| tag.get_string(k)?.trim().replace(',', ".").parse::<f64>().ok())
                 .filter(|b| (20.0..400.0).contains(b))
                 .unwrap_or(0.0);
-            t.energy_tag = crate::mik::energy_from_tags(
-                &t.comment,
-                &get(ItemKey::ContentGroup),
-                &t.label,
-                &energy_level(path),
-            );
+            t.energy_tag = energy_of(tag, path);
         }
     }
     if t.title.is_empty() {

@@ -102,8 +102,14 @@ fn round(beat: f64) -> f64 {
 pub fn from_plan(t: &Transition, a: &BeatMap, b: &BeatMap, set_bpm: f64, b_bpm: f64) -> MixTransition {
     let mode = tempo_mode(set_bpm, b_bpm);
     let technique = if mode == TempoMode::Native { Technique::EchoOut } else { t.technique };
-    let start = round(a.beat_at(t.start_at_ms as f64));
+    let mut start = round(a.beat_at(t.start_at_ms as f64));
     let key = t.a_marks.get(1).map(|m| round(a.beat_at(m.time_ms as f64)) - start);
+    if technique != t.technique {
+        // Echo out where the planned hand-over would have finished, not
+        // where it would have started: A plays as long as planned.
+        let planned = MixTransition { a: curves_for(t.technique, t.bars, key).0, bars: t.bars, ..Default::default() };
+        start = round(start + (planned.length_beats() - 4.0).max(0.0));
+    }
     let (ca, cb) = curves_for(technique, t.bars, key);
     MixTransition {
         technique: technique.id().to_string(),
@@ -214,6 +220,8 @@ mod tests {
         let t = from_plan(&plan(Technique::LongBlend, 120_000, 0), &a, &b, 124.0, 134.0);
         assert_eq!(t.tempo_mode, TempoMode::Native);
         assert_eq!(t.technique, "echo-out");
+        // The 128-beat blend from beat 240 would end at 368: echo out over its last 4 beats.
+        assert_eq!(t.start_at_beat, 364.0);
         let t = from_plan(&plan(Technique::LongBlend, 120_000, 0), &a, &b, 124.0, 126.0);
         assert_eq!(t.length_beats(), 128.0);
     }

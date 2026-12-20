@@ -8,17 +8,32 @@ use std::sync::Mutex;
 use analysis::set_planner::{Curve, Level, Params, Transition, plan_in_order};
 use mix_engine::doc::{Issue, MixDoc, MixTrack, MixTransition, TempoMode, validate};
 use mix_engine::player::{Player, PlayerEvent};
-use mix_engine::technique::from_plan;
+use mix_engine::technique::{from_plan, tempo_mode};
 use mix_engine::timeline::{Timeline, beat_map};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::{CmdResult, blocking, read_anlz};
 use crate::library_cmds::{edited_beats, lib, plan_track};
 
-/// The player of the set being listened to, if any.
+/// The set being listened to: its id, the doc the player has, the player.
+pub struct Playing {
+    pub set_id: i64,
+    pub doc: MixDoc,
+    pub player: Player,
+}
+
 #[derive(Default)]
-pub struct MixState(pub Mutex<Option<(i64, Player)>>);
+pub struct MixState(pub Mutex<Option<Playing>>);
+
+/// Sets whose loudness is being measured right now.
+static MEASURING: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+
+/// Meta key with the tracks a set's plan left out (they stay in the
+/// playlist, at its end, but are not mixed).
+pub fn left_out_key(set_id: i64) -> String {
+    format!("setmix:leftout:{set_id}")
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,9 +83,13 @@ pub fn assemble(
     let mut set_bpm = tracks.first().map_or(0.0, |t| t.bpm);
     for k in 0..tracks.len().saturating_sub(1) {
         let (a, b) = (&tracks[k], &tracks[k + 1]);
+        // A stored transition the DJ did not edit must still follow the
+        // 8-BPM rule for the tempo the set has now (the order may have changed).
         let kept = stored(a.id, b.id)
             .filter(|(_, edited)| *edited || !regenerate)
-            .and_then(|(body, _)| serde_json::from_str::<MixTransition>(&body).ok());
+            .and_then(|(body, edited)| Some((serde_json::from_str::<MixTransition>(&body).ok()?, edited)))
+            .filter(|(t, edited)| *edited || t.tempo_mode == tempo_mode(set_bpm, b.bpm))
+            .map(|(t, _)| t);
         let t = match kept {
             Some(t) => t,
             None => {
@@ -133,7 +152,12 @@ fn build(app: &AppHandle, set_id: i64, params: Params, regenerate: bool) -> CmdR
     let (lists, tracks) = lib(app, |l| Ok((l.playlists()?, l.tracks()?)))?;
     let set = lists.iter().find(|p| p.id == set_id).ok_or_else(|| i18n::t!("app.mix.noSet"))?;
     let by_id: std::collections::HashMap<i64, &library::Track> = tracks.iter().map(|t| (t.id, t)).collect();
-    let mut seen = HashSet::new();
+    let left_out: HashSet<i64> = lib(app, |l| l.meta(&left_out_key(set_id)))?
+        .and_then(|v| serde_json::from_str::<Vec<i64>>(&v).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let mut seen = left_out;
     let mut missing = Vec::new();
     let mut present = Vec::new();
     for id in &set.track_ids {
@@ -171,7 +195,7 @@ fn build(app: &AppHandle, set_id: i64, params: Params, regenerate: bool) -> CmdR
             path: t.path.clone(),
             bpm: t.bpm,
             beats: track_beats(app, t),
-            duration: t.duration,
+            duration: if t.duration > 0.0 { t.duration } else { probe_duration(&t.path) },
             gain_db,
             start_beat: 0.0,
         })
@@ -190,8 +214,18 @@ fn build(app: &AppHandle, set_id: i64, params: Params, regenerate: bool) -> CmdR
     Ok((a.doc, a.issues, missing))
 }
 
-/// Measure the loudness of tracks not measured yet, in the background; when
-/// any were, the UI is told to load the mix again (it then plays level-matched).
+/// Length of a file the library has no duration for.
+fn probe_duration(path: &str) -> f64 {
+    mix_engine::decode::Source::open(Path::new(path))
+        .ok()
+        .and_then(|s| Some(s.frames()? as f64 / s.sample_rate() as f64))
+        .unwrap_or(0.0)
+}
+
+/// Measure the loudness of tracks not measured yet, in the background (one
+/// run per set at a time). A file that can't be measured is remembered as
+/// such (plays at 0 dB). When any track was measured, the UI is told to load
+/// the mix again, which then plays level-matched.
 fn measure_levels(app: AppHandle, set_id: i64, tracks: Vec<library::Track>) {
     let todo: Vec<_> = tracks
         .into_iter()
@@ -200,13 +234,31 @@ fn measure_levels(app: AppHandle, set_id: i64, tracks: Vec<library::Track>) {
     if todo.is_empty() {
         return;
     }
-    std::thread::spawn(move || {
-        for t in &todo {
-            if let Ok(lufs) = mix_engine::loudness::integrated_lufs(Path::new(&t.path)) {
-                let _ = lib(&app, |l| l.set_meta(&lufs_key(t), &format!("{lufs:.2}")));
-            }
+    {
+        let Ok(mut busy) = MEASURING.lock() else { return };
+        if busy.contains(&set_id) {
+            return;
         }
-        let _ = app.emit("mix:levels", set_id);
+        busy.push(set_id);
+    }
+    std::thread::spawn(move || {
+        let mut measured = false;
+        for t in &todo {
+            let value = match mix_engine::loudness::integrated_lufs(Path::new(&t.path)) {
+                Ok(lufs) => {
+                    measured = true;
+                    format!("{lufs:.2}")
+                }
+                Err(_) => "err".to_string(),
+            };
+            let _ = lib(&app, |l| l.set_meta(&lufs_key(t), &value));
+        }
+        if let Ok(mut busy) = MEASURING.lock() {
+            busy.retain(|&id| id != set_id);
+        }
+        if measured {
+            let _ = app.emit("mix:levels", set_id);
+        }
     });
 }
 
@@ -242,10 +294,12 @@ pub async fn mix_load(
         let p = params(level.as_deref(), curve.as_deref());
         let (doc, issues, missing) = build(&app, set_id, p, regenerate.unwrap_or(false))?;
         let state = app.state::<MixState>();
-        if let Some((id, player)) = state.0.lock().map_err(crate::commands::err)?.as_ref()
-            && *id == set_id
+        if let Some(p) = state.0.lock().map_err(crate::commands::err)?.as_mut()
+            && p.set_id == set_id
+            && p.doc != doc
         {
-            player.update_doc(doc.clone());
+            p.player.update_doc(doc.clone());
+            p.doc = doc.clone();
         }
         Ok(MixLoadDto { timeline: timeline_dto(&doc), doc, issues, missing })
     })
@@ -271,16 +325,18 @@ fn emitter(app: AppHandle) -> impl Fn(PlayerEvent) + Send + 'static {
 pub async fn mix_play(app: AppHandle, set_id: i64, from_secs: f64) -> CmdResult<()> {
     blocking(move || {
         let state = app.state::<MixState>();
-        let mut slot = state.0.lock().map_err(crate::commands::err)?;
-        if !matches!(slot.as_ref(), Some((id, _)) if *id == set_id) {
-            *slot = None; // stops the old one
+        let ready = matches!(state.0.lock().map_err(crate::commands::err)?.as_ref(), Some(p) if p.set_id == set_id);
+        if !ready {
+            // Build and open the device without holding the lock: pause / seek
+            // / stop stay responsive meanwhile.
             let (doc, _, _) = build(&app, set_id, params(None, None), false)?;
-            let player = Player::start(doc, emitter(app.clone())).map_err(|e| e.to_string())?;
-            *slot = Some((set_id, player));
+            let player = Player::start(doc.clone(), emitter(app.clone())).map_err(|e| e.to_string())?;
+            let old = state.0.lock().map_err(crate::commands::err)?.replace(Playing { set_id, doc, player });
+            drop(old); // stops the previous set's player, outside the lock
         }
-        if let Some((_, p)) = slot.as_ref() {
-            p.seek(from_secs);
-            p.play();
+        if let Some(p) = state.0.lock().map_err(crate::commands::err)?.as_ref() {
+            p.player.seek(from_secs);
+            p.player.play();
         }
         Ok(())
     })
@@ -288,25 +344,29 @@ pub async fn mix_play(app: AppHandle, set_id: i64, from_secs: f64) -> CmdResult<
 }
 
 #[tauri::command]
-pub fn mix_pause(state: State<MixState>) -> CmdResult<()> {
-    if let Some((_, p)) = state.0.lock().map_err(crate::commands::err)?.as_ref() {
-        p.pause();
+pub async fn mix_pause(app: AppHandle) -> CmdResult<()> {
+    if let Some(p) = app.state::<MixState>().0.lock().map_err(crate::commands::err)?.as_ref() {
+        p.player.pause();
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn mix_seek(state: State<MixState>, secs: f64) -> CmdResult<()> {
-    if let Some((_, p)) = state.0.lock().map_err(crate::commands::err)?.as_ref() {
-        p.seek(secs);
+pub async fn mix_seek(app: AppHandle, secs: f64) -> CmdResult<()> {
+    if let Some(p) = app.state::<MixState>().0.lock().map_err(crate::commands::err)?.as_ref() {
+        p.player.seek(secs);
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn mix_stop(state: State<MixState>) -> CmdResult<()> {
-    state.0.lock().map_err(crate::commands::err)?.take();
-    Ok(())
+pub async fn mix_stop(app: AppHandle) -> CmdResult<()> {
+    let old = app.state::<MixState>().0.lock().map_err(crate::commands::err)?.take();
+    blocking(move || {
+        drop(old);
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -374,6 +434,23 @@ mod tests {
         let a = assemble(vec![track(1, 124.0), track(2, 124.0)], &[planned(Technique::LongBlend)], &stored, false);
         assert_eq!(a.doc.transitions[0].technique, "long-blend");
         assert_eq!(a.new.len(), 1);
+    }
+
+    #[test]
+    fn a_stored_hold_that_breaks_the_8_bpm_rule_is_regenerated() {
+        // Stored when the set ran at 133; now the set runs at 124 and C is 134.
+        let held = serde_json::to_string(&MixTransition {
+            technique: "long-blend".into(),
+            tempo_mode: TempoMode::Hold,
+            ..Default::default()
+        })
+        .unwrap();
+        let stored = move |from: i64, _: i64| (from == 2).then(|| (held.clone(), false));
+        let tracks = vec![track(1, 124.0), track(2, 130.0), track(3, 134.0)];
+        let p = [planned(Technique::LongBlend), planned(Technique::LongBlend)];
+        let a = assemble(tracks, &p, &stored, false);
+        assert_eq!(a.doc.transitions[1].tempo_mode, TempoMode::Native);
+        assert_eq!(a.new.len(), 2);
     }
 
     #[test]
