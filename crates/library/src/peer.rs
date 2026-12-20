@@ -99,6 +99,16 @@ ALTER TABLE tracks ADD COLUMN energy_tag INTEGER NOT NULL DEFAULT 0;
 -- 0 = the tags were not read for energy yet, 1 = read (energy_tag may still be 0).
 ALTER TABLE tracks ADD COLUMN energy_scanned INTEGER NOT NULL DEFAULT 0;
 "
+    .to_string(),
+    // Set Mix: transitions of a set, keyed by the track pair so a hand-edited
+    // one comes back when its pair does.
+    "
+CREATE TABLE set_mix (set_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,
+  updated TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE set_transitions (set_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+  from_track INTEGER NOT NULL, to_track INTEGER NOT NULL, body TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (set_id, from_track, to_track));
+"
     .to_string()]
 }
 

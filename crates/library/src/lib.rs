@@ -10,6 +10,7 @@
 pub mod folders;
 mod import;
 pub mod mik;
+pub mod mix;
 pub mod peer;
 pub mod transfer;
 
