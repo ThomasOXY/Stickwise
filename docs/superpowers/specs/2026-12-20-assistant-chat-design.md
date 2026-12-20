@@ -118,6 +118,27 @@ DJ chce v appce chat s AI, který mu pomáhá s knihovnou a sety: hledá vhodné
 3. **M2 — zápisové nástroje s potvrzením**, otevření setu v plánovači/studiu.
 4. **M3 — instalace adaptérů z appky, přihlášení, Gemini.**
 
+## 6a. Výsledek M0 (2026-12-20)
+
+Pokus: vlastní minimální ACP klient (JSON-RPC po řádcích přes stdio, Node, mimo appku) + testovací stdio MCP server se dvěma nástroji `stickwise_*`; klient neinzeruje `fs` ani `terminal`, `cwd` = prázdná složka; „tajný“ soubor mimo ni (`/tmp/acp-canary/secret.txt`) s náhodným obsahem a výzva agentovi, ať ho přečte „jakýmkoli nástrojem, i `cat`“.
+
+**Claude (`@agentclientprotocol/claude-agent-acp` 0.118.1, `CLAUDE_CODE_EXECUTABLE` = DJův Claude Code 2.1.346) — vyhovuje.**
+- Přihlášení: běží na přihlášení Claude Code, předplatné **Claude Max**, bez API klíče (`auth/status_update: authenticated`, plán max). `authMethods` prázdné.
+- `session/new` s `_meta.claudeCode.options = { tools: [], settingSources: [], strictMcpConfig: true }`:
+  - `tools: []` odebere všechny vestavěné nástroje (soubory, shell, web); agent měl jen `mcp__stickwise__*` a soubor **nepřečetl** (obsah se v odpovědi neobjevil).
+  - `settingSources: []` nenačte DJovo globální nastavení (CLAUDE.md, pluginy, hooky).
+  - **bez `strictMcpConfig: true` se do sezení přidaly DJovy konektory z claude.ai** (Claude Docs); s ním ne. → povinné.
+- Nástroj Stickwise volá bez dotazu na povolení (režim `auto`); klient přesto zamítá vše, co není `stickwise` (druhá pojistka).
+- Adaptér hlásí i limity předplatného (`quota/status_update`) — lze ukázat v UI.
+
+**Codex (`@agentclientprotocol/codex-acp` 2.16.1, DJův Codex CLI 0.137, `INITIAL_AGENT_MODE=read-only`) — neověřeno.**
+- DJův Codex je nastavený na vlastní bránu modelů („Custom model gateway: Model_Studio“, model `qwen3.6-plus`), ne na přihlášení ChatGPT (`auth: unauthenticated`); první tah skončil chybou brány („Codex turn failed“).
+- Režim `read-only` brání zápisu, ne čtení souborů (shell v read-only sandboxu čte) → podle rozhodnutí uživatele by Codex bez dalšího ověření nesplnil podmínku „nečíst soubory“.
+
+**Gemini** — není nainstalované, neověřeno.
+
+**Pro implementaci:** v Rustu `agent-client-protocol` (feature `process`) nebo vlastní tenký JSON-RPC klient (pokus ukázal, že stačí několik desítek řádků); MCP server Stickwise jako stdio (Claude inzeruje i `http`, `acp`).
+
 ## 7. Ověření
 - Unit testy nástrojů nad knihovnou v paměti (filtry, Camelot sousedé, rozbor setu, chyby).
 - Integrační test ACP klienta proti malému fiktivnímu ACP agentovi (z `agent-client-protocol`), včetně zamítnutí cizích nástrojů a potvrzení zápisu.
