@@ -165,6 +165,13 @@ Rozšíření dnešního `SetPlanner.svelte` (ne nová samostatná appka). Dneš
   - Vpravo **panel**: technika, délka (cut / 8 / 16 / 32 / 64), tempo (B → tempo A v %, key lock; nad 8 BPM varování), začátek (takt A, takt B), tabulka **„teď“** (hodnoty všech knobů A a B na pozici přehrávání), transport (Přehrát přechod, Smyčka, Podle techniky, Zpět) a **„Na flashce“** (které body se zapíšou).
   - Klávesy: mezerník přehrát/pauza, L smyčka, ⌘Z zpět.
 - **Undo/redo** pro editor přechodů (dnešní cue editor má undo, stejný princip).
+- **Studio (2026-12-20, po prvním vyzkoušení; nahrazuje rozložení varianty A):** uživatel chce intuitivnější ovládání, volný pohyb po celém setu a po stopách, fullscreen bez menu a kompaktní informace.
+  - Zobrazení Mix = **studio přes celou obrazovku**: skryje se Rail, Sidebar, hlavička knihovny i Deck; okno přejde do nativního fullscreenu macOS. ✕ nebo Esc studio zavře a vrátí okno i menu, jak byly.
+  - **Jedna spojitá časová osa celého setu**: dva řádky (deck A/B), na nich střídavě waveformy všech skladeb v čase setu, překryvy = přechody; nad nimi pravítko s časem a takty, nahoře tenký přehled celého setu s rámečkem viditelné části (klik = skok).
+  - **Pohyb**: trackpad / kolečko posouvá do stran, pinch nebo ⌘ + kolečko zoomuje kolem kurzoru, tažení prázdného místa posouvá, `+`/`−` zoom, `0` celý set. Při přehrávání se pohled posouvá s kurzorem.
+  - **Výběr a úpravy na místě**: klik na překryv nebo skladbu vybere přechod; křivka vybraného knobu (přepínač v liště) se kreslí přímo přes waveformy v rozsahu přechodu (deck A v řádku odcházející skladby, B v řádku přicházející), body se upravují stejně jako dřív. Tažením celé přicházející skladby do stran se posouvá začátek jejího přechodu (takty, Shift = fráze).
+  - **Jedna horní lišta**: zpět na Plán, název setu, ◀ přechod N/M ▶ a A → B s tóninami, technika (rozbalovací), délka (u dlouhého blendu), tempo v %, knob (Hlasitost/Basy/…), ▶ set, ▶ přechod, smyčka, zpět/znovu, podle techniky, zoom, fullscreen, ✕. Hodnoty vybraného knobu A/B u kurzoru; „Na flashce“ v bublince.
+  - Mezerník hraje/pauzuje od kurzoru; klik do pravítka = skok.
 - Ukládá se průběžně (žádné „Uložit“).
 - Lokalizace cs/en/de přes stávající i18n.
 
