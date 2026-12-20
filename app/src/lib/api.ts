@@ -554,3 +554,73 @@ export const mix = {
   export: (setId: number, path: string, format: "wav" | "m4a", range: [number, number] | null) =>
     invoke<number>("mix_export", { setId, path, format, range }),
 };
+
+// ---- assistant ----
+
+export interface AssistantStatus {
+  node: boolean;
+  claude: boolean;
+  adapter: boolean;
+  installing: number | null;
+  auth: unknown;
+  busy: boolean;
+}
+
+/** What the DJ has open, sent with every message. */
+export interface AssistantView {
+  playlistId: number | null;
+  selectedTrackIds: number[];
+  studioSetId: number | null;
+  studioTransition: number | null;
+}
+
+/** A track as the assistant's tools show it. */
+export interface AssistantTrack {
+  id: number;
+  title: string;
+  artist: string;
+  key: string;
+  bpm: number;
+  energy: number | null;
+  genre: string;
+  label: string;
+  rating: number;
+  seconds: number;
+}
+
+export type AssistantAction =
+  | { kind: "create"; name: string; trackIds: number[]; asSet: boolean; parent: number }
+  | { kind: "add"; playlist: number; trackIds: number[]; position: number | null }
+  | { kind: "remove"; playlist: number; trackIds: number[] }
+  | { kind: "reorder"; playlist: number; trackIds: number[] };
+
+export interface AssistantPreview {
+  action: AssistantAction;
+  name: string;
+  tracks: AssistantTrack[];
+}
+
+export type AssistantEvent =
+  | { type: "text"; text: string }
+  | { type: "thought"; text: string }
+  | { type: "toolCall"; id: string; name: string; title: string; status: string }
+  | { type: "toolUpdate"; id: string; status: string }
+  | { type: "rejected"; title: string }
+  | { type: "quota"; status: unknown }
+  | { type: "auth"; status: unknown }
+  | { type: "exited"; detail: string }
+  | { type: "confirm"; id: number; preview: AssistantPreview }
+  | { type: "confirmDone"; id: number; state: "applied" | "failed" | "declined" | "expired" }
+  | { type: "status"; state: "connecting" | "working" }
+  | { type: "done"; stopReason: string }
+  | { type: "error"; message: string }
+  | { type: "installed" };
+
+export const assistantApi = {
+  status: () => invoke<AssistantStatus>("assistant_status"),
+  install: () => invoke<number>("assistant_install"),
+  send: (text: string, view: AssistantView) => invoke<void>("assistant_send", { text, view }),
+  cancel: () => invoke<void>("assistant_cancel"),
+  reset: () => invoke<void>("assistant_reset"),
+  confirm: (id: number, approve: boolean) => invoke<boolean>("assistant_confirm", { id, approve }),
+};

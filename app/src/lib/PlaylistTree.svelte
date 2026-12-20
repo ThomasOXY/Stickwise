@@ -186,7 +186,7 @@
   // ⌥↑ / ⌥↓ move the selected playlist.
   function onKey(e: KeyboardEvent) {
     if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
-    if ((e.target as HTMLElement)?.tagName === "INPUT" || app.selection?.kind !== "playlist") return;
+    if (["INPUT", "TEXTAREA"].includes((e.target as HTMLElement)?.tagName) || app.selection?.kind !== "playlist") return;
     const node = app.data?.playlists.find((p) => p.id === (app.selection as { id: number }).id);
     if (!node || !manual(node)) return;
     e.preventDefault();

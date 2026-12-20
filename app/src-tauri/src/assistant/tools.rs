@@ -29,7 +29,7 @@ pub struct ViewContext {
 
 /// A change to the library the DJ has to confirm.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum WriteAction {
     Create { name: String, track_ids: Vec<i64>, as_set: bool, parent: i64 },
     Add { playlist: i64, track_ids: Vec<i64>, position: Option<usize> },

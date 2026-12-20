@@ -96,7 +96,7 @@
 
   function onKey(e: KeyboardEvent) {
     const el = e.target as HTMLElement;
-    if (el?.tagName === "INPUT" || app.studio || app.toolsOpen || app.exportOpen || app.writeOpen || !app.detail) return;
+    if (el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || app.studio || app.toolsOpen || app.exportOpen || app.writeOpen || !app.detail) return;
     if (e.key === "Escape") menu = null;
     const digit = /^Digit([1-8])$/.exec(e.code);
     if (digit && !e.metaKey && !e.ctrlKey) {

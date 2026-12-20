@@ -3,7 +3,7 @@
   import { save } from "@tauri-apps/plugin-dialog";
   import { onDestroy } from "svelte";
   import { api, mix, type JobEvent } from "./api";
-  import { ArrowLeft, Download, FolderOpen, ChevronDown, ChevronLeft, ChevronRight, Info, Lock, Maximize2, Minus, Pause, Play, Plus, Redo2, Repeat, RotateCcw, Rows3, SkipForward, Undo2, X } from "@lucide/svelte";
+  import { ArrowLeft, Download, FolderOpen, ChevronDown, ChevronLeft, ChevronRight, Info, Lock, Maximize2, Minus, Pause, Play, Plus, Redo2, Repeat, RotateCcw, Rows3, SkipForward, Sparkles, Undo2, X } from "@lucide/svelte";
   import TransitionEditor from "./TransitionEditor.svelte";
   import { keyColor, time } from "./format";
   import { t } from "./i18n.svelte";
@@ -11,6 +11,7 @@
   import MixArrangement from "./MixArrangement.svelte";
   import type { MixEditor } from "./mixEditor.svelte";
   import { LANE_FLOOR_DB, lengthBeats } from "./mixMath";
+  import { assistant } from "./assistant.svelte";
   import { app } from "./state.svelte";
   import { clampView, fit, rowOf, toSecs, toX, zoomAt, type View } from "./studioMath";
   import { STYLE_LABELS, type Style } from "./waveform";
@@ -101,6 +102,12 @@
         ].join("\n")
       : "",
   );
+
+  // What the assistant sees as "this set" and "this transition".
+  $effect(() => {
+    assistant.studioSetId = ed.setId;
+    assistant.studioTransition = ed.sel;
+  });
 
   // ---- keys ----
   const TEXT_INPUTS = new Set(["text", "search", "number", "email", "url", "password"]);
@@ -271,6 +278,7 @@
         {#if !collapsed}
           <input class="height" type="range" min="40" max="160" step="4" value={ed.rowHeight} oninput={(e) => ed.setRowHeight(Number((e.target as HTMLInputElement).value))} title="{t('planner.studio.height')} (⌥ + / −)" aria-label={t("planner.studio.height")} />
         {/if}
+        <button class="btn icon ghost" class:on={assistant.open} onclick={() => assistant.toggle()} title={t("assistant.open")} aria-label={t("assistant.title")}><Sparkles size={15} /></button>
         <div class="exp">
           <button class="btn icon ghost" class:on={exportOpen} onclick={() => (exportOpen = !exportOpen)} title={t("planner.studio.export")} aria-label={t("planner.studio.export")}><Download size={15} /></button>
           {#if exportOpen}

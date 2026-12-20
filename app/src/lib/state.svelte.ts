@@ -65,6 +65,8 @@ class AppState {
   /** Memory cue count per track, for the table. */
   memCount = $state<Record<number, number>>({});
   selectedTrack = $state<number | null>(null);
+  /** Tracks selected in the table (several with ⌘/⇧), for the assistant. */
+  selectedIds = $state<number[]>([]);
   deck = $state<DeckTrack | null>(null);
   detailOpen = $state(false);
   detail = $state<TrackDetail | null>(null);

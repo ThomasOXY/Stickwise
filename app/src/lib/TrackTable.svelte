@@ -41,6 +41,10 @@
 
   /** Track ids of the selected rows, in list order, without repeats. */
   const selectedIds = $derived([...new Set([...selRows].sort((a, b) => a - b).map((i) => list[i]?.id).filter((id) => id != null))]);
+  // What the assistant sees as "these tracks".
+  $effect(() => {
+    app.selectedIds = selectedIds.length > 0 ? selectedIds : app.selectedTrack != null ? [app.selectedTrack] : [];
+  });
   const sets = $derived((app.data?.playlists ?? []).filter((p) => p.isSet));
   const plainLists = $derived((app.data?.playlists ?? []).filter((p) => !p.isSet && !p.isFolder));
 
