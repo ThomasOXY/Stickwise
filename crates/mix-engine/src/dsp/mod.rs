@@ -2,8 +2,10 @@
 //! DJ filter, echo and the limiter. All work on interleaved stereo frames.
 
 pub mod biquad;
+pub mod echo;
 pub mod filter;
 pub mod isolator;
+pub mod limiter;
 
 /// dB → linear gain; at or below the kill level, silence.
 pub fn db_to_gain(db: f32) -> f32 {
