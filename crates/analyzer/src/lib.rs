@@ -11,6 +11,7 @@
 pub mod bands;
 pub mod beats;
 pub mod decode;
+pub mod features;
 pub mod key;
 pub mod tracker;
 pub mod waveform;

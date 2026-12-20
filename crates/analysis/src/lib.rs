@@ -4,3 +4,4 @@
 pub mod grid;
 pub mod set_planner;
 pub mod smart_cue;
+pub mod structure;
