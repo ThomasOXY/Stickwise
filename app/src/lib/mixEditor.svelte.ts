@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { libApi, mix, type MixLoad, type Waveform } from "./api";
 import type { Style } from "./waveform";
 import { t } from "./i18n.svelte";
+import { playhead } from "./studioMath";
 import { History, applyRamp, lengthBeats, type Lane, type MixTransitionDoc } from "./mixMath";
 import { app } from "./state.svelte";
 
@@ -24,7 +25,9 @@ export class MixEditor {
   playing = $state(false);
   looping = $state(false);
   /** Scrolling waveforms per track id, one per style (null = none available). */
-  details = $state<Record<number, Waveform[] | null>>({});
+  // Raw, not deep state: a waveform is read a million times per paint, and
+  // through Svelte's proxy every read is tracked (50× slower in WebKit).
+  details = $state.raw<Record<number, Waveform[] | null>>({});
   /** Waveform style, shared with the deck. */
   waveStyle = $state<Style>((localStorage.getItem("wave-style") as Style) || "three-band");
   /** Height of a deck row in the studio (px). */
@@ -41,6 +44,9 @@ export class MixEditor {
   /** Saves run one after another, so the library ends with the last edit. */
   private saving: Promise<void> = Promise.resolve();
   private offs: Promise<() => void>[];
+  /** The player's last report (set seconds) and when it came (ms). */
+  private heard = { pos: 0, at: 0 };
+  private frame = 0;
 
   constructor() {
     this.offs = [
@@ -49,8 +55,9 @@ export class MixEditor {
           if (Math.abs(e.payload - this.awaiting) > 1.5) return;
           this.awaiting = null;
         }
-        this.position = e.payload;
-        if (this.stopAt != null && this.position >= this.stopAt) this.pause();
+        this.heard = { pos: e.payload, at: performance.now() };
+        if (!this.playing) this.position = e.payload;
+        if (this.stopAt != null && e.payload >= this.stopAt) this.pause();
       }),
       listen("mix:ended", () => {
         this.playing = false;
@@ -63,7 +70,20 @@ export class MixEditor {
     ];
   }
 
+  /** While playing: move the head every frame, between the player's reports. */
+  private tick = () => {
+    this.frame = 0;
+    if (!this.playing) return;
+    this.position = playhead(this.heard.pos, this.heard.at, performance.now());
+    this.frame = requestAnimationFrame(this.tick);
+  };
+
+  private follow() {
+    if (!this.frame) this.frame = requestAnimationFrame(this.tick);
+  }
+
   dispose() {
+    cancelAnimationFrame(this.frame);
     this.offs.forEach((off) => off.then((f) => f()));
     mix.stop();
   }
@@ -138,13 +158,15 @@ export class MixEditor {
   /** Load the scrolling waveforms of a track once. */
   async ensureDetail(trackId: number) {
     if (trackId in this.details) return;
-    this.details[trackId] = null;
+    this.details = { ...this.details, [trackId]: null };
+    let got: Waveform[] | null = null;
     try {
       const d = await libApi.trackDetail(trackId);
-      this.details[trackId] = d.details.length ? d.details : null;
+      got = d.details.length ? d.details : null;
     } catch {
-      this.details[trackId] = null;
+      got = null;
     }
+    this.details = { ...this.details, [trackId]: got };
   }
 
   /** A track's waveform in the chosen style, else whichever it has. */
@@ -172,7 +194,9 @@ export class MixEditor {
     this.awaiting = secs;
     try {
       await mix.play(this.setId, secs);
+      this.heard = { pos: secs, at: performance.now() };
       this.playing = true;
+      this.follow();
       // A loop set before the player existed (or for another region) applies now.
       if (this.looping) this.applyLoop();
     } catch (e) {
@@ -216,6 +240,7 @@ export class MixEditor {
 
   seek(secs: number) {
     this.position = secs;
+    this.heard = { pos: secs, at: performance.now() };
     this.stopAt = null;
     if (this.playing) {
       this.awaiting = secs;

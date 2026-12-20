@@ -69,7 +69,8 @@ class AppState {
   selectedIds = $state<number[]>([]);
   deck = $state<DeckTrack | null>(null);
   detailOpen = $state(false);
-  detail = $state<TrackDetail | null>(null);
+  // Raw: its waveforms are read per pixel; through a deep proxy that is far slower.
+  detail = $state.raw<TrackDetail | null>(null);
 
   jobs = $state<JobEvent[]>([]);
   exportOpen = $state(false);
