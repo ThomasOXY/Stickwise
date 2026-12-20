@@ -1219,6 +1219,12 @@ pub struct SetPlanDto {
 
 /// What the planner needs about one library track.
 pub(crate) fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_planner::PlanTrack {
+    plan_track_energy(app, t).0
+}
+
+/// The planner's view of a track, and the energy computed from its
+/// waveform when it has one (whatever the tags say).
+pub(crate) fn plan_track_energy(app: &AppHandle, t: &library::Track) -> (analysis::set_planner::PlanTrack, Option<f64>) {
     use analysis::smart_cue::{Kind, bands_from_color, bands_from_three_band};
     use pioneer_formats::anlz::tag;
     let duration_ms = (t.duration * 1000.0) as u32;
@@ -1226,6 +1232,7 @@ pub(crate) fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_p
     let mut mix_in = 0;
     let mut mix_out = duration_ms.saturating_sub(32 * bar_ms);
     let mut energy = 5.0;
+    let mut computed = None;
     let (mut drops, mut breaks, mut builds) = (Vec::new(), Vec::new(), Vec::new());
     if !t.anlz.is_empty() {
         let dat = Path::new(&t.anlz);
@@ -1263,9 +1270,10 @@ pub(crate) fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_p
             });
         if let Some(c) = columns {
             energy = analysis::set_planner::energy(&c, 150.0, mix_in, mix_out, t.bpm);
+            computed = Some(energy);
         }
     }
-    analysis::set_planner::PlanTrack {
+    let plan = analysis::set_planner::PlanTrack {
         id: t.id,
         bpm: t.bpm,
         camelot: analysis::set_planner::camelot(&t.key),
@@ -1283,7 +1291,8 @@ pub(crate) fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_p
         drops,
         breaks,
         builds,
-    }
+    };
+    (plan, computed)
 }
 
 #[tauri::command]

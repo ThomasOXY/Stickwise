@@ -205,7 +205,9 @@
       "noAdapter": "Nejdřív nainstaluj propojení s Claude.",
       "busy": "Asistent ještě odpovídá.",
       "installLabel": "Propojení s Claude",
-      "installed": "Propojení s Claude je nainstalované."
+      "installed": "Propojení s Claude je nainstalované.",
+      "energyLabel": "Energie skladeb pro asistenta",
+      "energyDone": "Energie skladeb je spočítaná."
     }
   },
   "en": {
@@ -400,7 +402,9 @@
       "noAdapter": "Install the Claude connection first.",
       "busy": "The assistant is still answering.",
       "installLabel": "Claude connection",
-      "installed": "The Claude connection is installed."
+      "installed": "The Claude connection is installed.",
+      "energyLabel": "Track energy for the assistant",
+      "energyDone": "Track energy is computed."
     }
   },
   "de": {
@@ -595,7 +599,9 @@
       "noAdapter": "Installiere zuerst die Verbindung zu Claude.",
       "busy": "Der Assistent antwortet noch.",
       "installLabel": "Verbindung zu Claude",
-      "installed": "Die Verbindung zu Claude ist installiert."
+      "installed": "Die Verbindung zu Claude ist installiert.",
+      "energyLabel": "Track-Energie für den Assistenten",
+      "energyDone": "Die Track-Energie ist berechnet."
     }
   }
 }

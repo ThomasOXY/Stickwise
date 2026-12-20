@@ -398,7 +398,7 @@ impl Library {
         self.conn.execute(
             "UPDATE tracks SET anlz = ?2, bpm = COALESCE(?3, bpm), \
              key = CASE WHEN key = '' THEN COALESCE(?4, '') ELSE key END, \
-             duration = CASE WHEN duration = 0 THEN ?5 ELSE duration END WHERE id = ?1",
+             duration = CASE WHEN duration = 0 THEN ?5 ELSE duration END, energy_calc = 0 WHERE id = ?1",
             params![id, anlz, bpm, key, duration],
         )?;
         // A new analysis is asked for: its grid replaces an edited one.

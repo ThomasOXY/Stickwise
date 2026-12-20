@@ -185,6 +185,7 @@ pub struct Assistant {
     mcp: Mutex<Option<McpServer>>,
     install: Mutex<Option<u32>>,
     auth: Arc<Mutex<Option<Value>>>,
+    backfill: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Serialize)]
@@ -214,6 +215,7 @@ impl Assistant {
             mcp: Mutex::new(None),
             install: Mutex::new(None),
             auth: Arc::default(),
+            backfill: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -352,6 +354,9 @@ impl Assistant {
             *busy = true;
         }
         *self.view.lock().unwrap() = view.clone();
+        if !self.backfill.swap(true, Ordering::SeqCst) {
+            backfill_energy(app.clone());
+        }
         let me = self.clone();
         std::thread::spawn(move || {
             emit(&app, json!({"type": "status", "state": "connecting"}));
@@ -458,6 +463,60 @@ impl Assistant {
         });
         Ok(id)
     }
+}
+
+/// Compute the waveform energy of tracks that lack it, so searches by
+/// energy work for tracks without a Mixed In Key tag. Runs once per launch,
+/// in the background, as a job.
+fn backfill_energy(app: AppHandle) {
+    std::thread::spawn(move || {
+        let tracks: Vec<library::Track> = {
+            let lib = app.state::<LibState>();
+            let Ok(lib) = lib.0.lock() else { return };
+            let Ok(ids) = lib.tracks_missing_energy_calc() else { return };
+            let ids: std::collections::HashSet<i64> = ids.into_iter().collect();
+            lib.tracks().unwrap_or_default().into_iter().filter(|t| ids.contains(&t.id)).collect()
+        };
+        if tracks.is_empty() {
+            return;
+        }
+        let jobs = app.state::<crate::jobs::Jobs>();
+        let (id, cancel) = jobs.start();
+        let mut ev = crate::dto::JobEvent {
+            id,
+            label: i18n::t!("app.assistant.energyLabel"),
+            state: "running",
+            files_total: tracks.len(),
+            bytes_total: tracks.len() as u64,
+            phase: "energy".into(),
+            ..Default::default()
+        };
+        let _ = app.emit("job", ev.clone());
+        for (i, chunk) in tracks.chunks(20).enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            // Computed without the library held; stored in one short lock.
+            let found: Vec<(i64, f64)> = chunk
+                .iter()
+                .map(|t| (t.id, crate::library_cmds::plan_track_energy(&app, t).1.unwrap_or(-1.0)))
+                .collect();
+            if let Ok(lib) = app.state::<LibState>().0.lock() {
+                for (tid, e) in found {
+                    let _ = lib.set_energy_calc(tid, e);
+                }
+            }
+            let done = ((i + 1) * 20).min(tracks.len());
+            ev.files_done = done;
+            ev.bytes_done = done as u64;
+            ev.fraction = Some(done as f64 / tracks.len() as f64);
+            let _ = app.emit("job", ev.clone());
+        }
+        jobs.finish(id);
+        ev.state = if cancel.load(Ordering::Relaxed) { "cancelled" } else { "done" };
+        ev.message = i18n::t!("app.assistant.energyDone");
+        let _ = app.emit("job", ev);
+    });
 }
 
 // ---------- commands ----------

@@ -6,7 +6,8 @@ use rusqlite::{OptionalExtension, params};
 use crate::{Library, Result};
 
 impl Library {
-    /// Store a track's energy computed from its waveform (1..=10).
+    /// Store a track's energy computed from its waveform (1..=10; below 0 =
+    /// it cannot be computed, do not try again until the next analysis).
     pub fn set_energy_calc(&self, id: i64, energy: f64) -> Result<()> {
         self.conn.execute("UPDATE tracks SET energy_calc = ?1 WHERE id = ?2", params![energy, id])?;
         Ok(())
@@ -82,12 +83,16 @@ mod tests {
 
     #[test]
     fn computed_energy_is_stored() {
-        let (lib, _) = lib_with_set();
+        let (mut lib, _) = lib_with_set();
         lib.conn.execute("UPDATE tracks SET anlz = '/a.DAT' WHERE id IN (1, 2)", []).unwrap();
         assert_eq!(lib.tracks_missing_energy_calc().unwrap(), vec![1, 2]);
         lib.set_energy_calc(1, 6.5).unwrap();
-        assert_eq!(lib.tracks_missing_energy_calc().unwrap(), vec![2]);
+        lib.set_energy_calc(2, -1.0).unwrap();
+        assert_eq!(lib.tracks_missing_energy_calc().unwrap(), Vec::<i64>::new());
         assert_eq!(lib.track(1).unwrap().unwrap().energy_calc, 6.5);
+        // A new analysis means a new waveform: compute again.
+        lib.set_analysis(1, "/b.DAT", None, None, 0.0).unwrap();
+        assert_eq!(lib.tracks_missing_energy_calc().unwrap(), vec![1]);
     }
 
     #[test]
