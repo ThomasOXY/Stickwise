@@ -289,6 +289,12 @@ pub async fn library_track_detail(app: AppHandle, id: i64) -> CmdResult<dto::Tra
                 edited: true,
             });
         }
+        if let Some(f) = crate::structure::stored(&app, &t) {
+            d.analysis_mismatch = f.mismatch;
+            if !d.grid.as_ref().is_some_and(|g| g.edited) {
+                d.downbeat_shift = f.downbeat_shift;
+            }
+        }
         Ok(d)
     })
     .await
@@ -1182,6 +1188,8 @@ pub struct PlannedTrackDto {
     pub key: String,
     pub mix_in_ms: u32,
     pub mix_out_ms: u32,
+    /// Bar 1 is probably this many beats too early (grid not edited by the DJ).
+    pub downbeat_shift: Option<u8>,
 }
 
 #[derive(Serialize)]
@@ -1360,6 +1368,11 @@ pub async fn plan_set(
                         key: by_id.get(id).map(|t| t.key.clone()).unwrap_or_default(),
                         mix_in_ms: f.mix_in_ms,
                         mix_out_ms: f.mix_out_ms,
+                        downbeat_shift: by_id
+                            .get(id)
+                            .filter(|t| edited_grid(&app, t.id).is_none())
+                            .and_then(|t| crate::structure::stored(&app, t))
+                            .and_then(|f| f.downbeat_shift),
                     }
                 })
                 .collect(),

@@ -424,6 +424,8 @@ pub(crate) fn build_detail(
         grid,
         audio: probe::probe_file(audio_path).ok().map(|i| audio_dto(&i)),
         file_size: std::fs::metadata(audio_path).map(|m| m.len()).unwrap_or(0),
+        downbeat_shift: None,
+        analysis_mismatch: false,
     }
 }
 

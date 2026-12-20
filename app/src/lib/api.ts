@@ -179,6 +179,10 @@ export interface TrackDetail {
   grid: { bpm: number; anchorMs: number; edited: boolean } | null;
   audio: AudioInfo | null;
   fileSize: number;
+  /** Library: bar 1 is probably this many beats too early (a suggestion). */
+  downbeatShift: number | null;
+  /** Library: the analysis belongs to another version of the file. */
+  analysisMismatch: boolean;
 }
 
 export interface PlayerResult {
@@ -637,4 +641,13 @@ export const assistantApi = {
   cancel: () => invoke<void>("assistant_cancel"),
   reset: () => invoke<number>("assistant_reset"),
   confirm: (id: number, approve: boolean) => invoke<boolean>("assistant_confirm", { id, approve }),
+};
+
+// ---- structure analysis ----
+
+export const structureApi = {
+  /** Analyse these tracks' structure in the background (with CUE-DETR when `ai` and installed); job id. */
+  analyze: (trackIds: number[], ai: boolean) => invoke<number>("structure_analyze", { trackIds, ai }),
+  /** Which of `ids` are still waiting in the queue. */
+  pending: (ids: number[]) => invoke<number[]>("structure_pending", { ids }),
 };

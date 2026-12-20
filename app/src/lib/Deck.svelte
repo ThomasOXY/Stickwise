@@ -54,6 +54,17 @@
   // The deck keeps its track while the app switches between library and stick.
   const track = $derived(app.deck?.track);
   const detail = $derived(app.detail?.trackId === track?.id ? app.detail : null);
+  /** Downbeat suggestions the DJ waved away (this session). */
+  let keptGrid = $state<Set<number>>(new Set());
+  const shift = $derived(
+    detail?.downbeatShift && app.deck?.source === "library" && detail.grid && !detail.grid.edited && track && !keptGrid.has(track.id) ? detail.downbeatShift : 0,
+  );
+  /** Move bar 1 forward by the suggested beats (undoable like any grid edit). */
+  function moveDownbeat() {
+    const g = detail?.grid;
+    if (!g || !shift) return;
+    app.setGrid({ bpm: g.bpm, anchorMs: g.anchorMs + (shift * 60000) / g.bpm });
+  }
   const duration = $derived(audioDuration || track?.duration || 0);
   const issue = $derived(
     track && app.deckHere ? app.verify?.issues.find((i) => i.trackId === track.id && i.severity === "error") : undefined,
@@ -285,6 +296,17 @@
         {/if}
         {#if detail?.edited}
           <span class="chip edited">{t("deck.edited")} <button onclick={() => app.revertCues()}>{t("deck.revert")}</button></span>
+        {/if}
+        {#if shift && track}
+          <span class="chip edited">{t("library.structure.shift", { count: shift })}
+            <button onclick={moveDownbeat}>{t("library.structure.move")}</button>
+            <button onclick={() => (keptGrid = new Set([...keptGrid, track.id]))}>{t("library.structure.dismiss")}</button>
+          </span>
+        {/if}
+        {#if detail?.analysisMismatch && track}
+          <span class="chip fault">{t("library.structure.mismatch")}
+            <button onclick={() => app.analyzeTracks([track.id], true)}>{t("library.structure.reanalyse")}</button>
+          </span>
         {/if}
       </div>
 
@@ -559,6 +581,7 @@
     background: var(--accent-soft);
     color: var(--accent);
   }
+  .chip.fault button,
   .chip.edited button {
     border: 0;
     background: none;

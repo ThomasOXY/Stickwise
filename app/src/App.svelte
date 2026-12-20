@@ -25,6 +25,7 @@
   import WriteCuesSheet from "./lib/WriteCuesSheet.svelte";
   import AssistantPanel from "./lib/AssistantPanel.svelte";
   import { assistant } from "./lib/assistant.svelte";
+  import { structure } from "./lib/structure.svelte";
   import { app } from "./lib/state.svelte";
   import { updates } from "./lib/updates.svelte";
   import { access } from "./lib/access.svelte";
@@ -39,6 +40,7 @@
     updates.init();
     access.init();
     assistant.init();
+    structure.init();
     prefs.init().catch((e) => (app.error = String(e)));
     // "Zkontrolovat aktualizace" in the Settings window.
     const off = listen("open-updates", () => {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ArrowDown, ArrowDownUp, ArrowUp, Check, ChevronDown, ChevronRight, Clock, FolderPlus, Library, ListMusic, ListPlus, Search, Sparkles } from "@lucide/svelte";
-  import { libApi, type Playlist } from "./api";
+  import { libApi, structureApi, type Playlist } from "./api";
   import { collator } from "./format";
   import { t, type Key } from "./i18n.svelte";
   import { app } from "./state.svelte";
@@ -425,6 +425,11 @@
     <button role="menuitem" disabled={todo === 0} onclick={() => app.analyzeTracks(tracks)}>
       {todo ? t("library.analyze", { count: todo }) : t("library.tree.analyzeAll")}<span class="hint">{todo ? t("library.analyzeHint") : t("library.tree.allAnalyzed")}</span>
     </button>
+    {#if lib}
+      <button role="menuitem" disabled={tracks.length === 0} onclick={() => structureApi.analyze(tracks, true).catch((e) => (app.error = String(e)))}>
+        {t("library.structure.analyse")}<span class="hint">{t("library.structure.analyseHint")}</span>
+      </button>
+    {/if}
     {#if redo > 0}
       <button role="menuitem" onclick={() => app.analyzeTracks(tracks, true)}>
         {t("library.tree.reanalyze", { count: redo + todo })}<span class="hint">{t("library.tree.reanalyzeHint")}</span>

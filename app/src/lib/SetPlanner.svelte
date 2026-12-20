@@ -2,7 +2,8 @@
   import { Check, LoaderCircle, Pause, Play, Route, Sparkles, Square, TrendingUp, TriangleAlert, Undo2, X } from "@lucide/svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy, untrack } from "svelte";
-  import { mix } from "./api";
+  import { mix, structureApi } from "./api";
+  import { structure } from "./structure.svelte";
   import { MixEditor } from "./mixEditor.svelte";
   import MixStudio from "./MixStudio.svelte";
   import { enterStudio, exitStudio } from "./studio";
@@ -21,6 +22,8 @@
     key: string;
     mixInMs: number;
     mixOutMs: number;
+    /** Bar 1 probably this many beats too early (suggestion). */
+    downbeatShift: number | null;
   }
   interface Transition {
     from: number;
@@ -103,10 +106,34 @@
     }
   }
 
+  /** Tracks of the set still being analysed while "Apply" waits. */
+  let waiting = $state<number[] | null>(null);
+  let skipWait = false;
+
+  /** Wait for the set's structure analysis (the DJ may skip); true if the plan must be recomputed. */
+  async function waitForAnalysis(ids: number[]): Promise<{ redo: boolean; left: number[] }> {
+    let left = await structureApi.pending(ids).catch(() => [] as number[]);
+    const had = left.length > 0;
+    skipWait = false;
+    while (left.length && !skipWait) {
+      waiting = left;
+      await new Promise((r) => setTimeout(r, 1000));
+      left = await structureApi.pending(ids).catch(() => [] as number[]);
+    }
+    waiting = null;
+    return { redo: had && left.length === 0, left: skipWait ? left : [] };
+  }
+
   async function apply() {
     if (!set || !plan) return;
     busy = true;
     try {
+      const { redo, left } = await waitForAnalysis(plan.tracks.map((p) => p.trackId));
+      if (redo) {
+        // The analysis finished meanwhile: plan with it before writing cues.
+        plan = await invoke<Plan>("plan_set", { setId: set.id, minutes, level, curve, keepOrder });
+      }
+      if (!plan) return;
       await invoke("apply_set_plan", {
         setId: set.id,
         order: plan.tracks.map((t) => t.trackId),
@@ -124,6 +151,8 @@
       });
       // The mix follows the new order; transitions the DJ did not edit follow the new plan.
       await mix.load(set.id, { level, curve, regenerate: true }).catch(() => null);
+      if (left.length) structure.appliedEarly(set.id, left);
+      else structure.reapplied(set.id);
       await app.reloadLibrary();
       app.cues = {};
       app.memCount = {};
@@ -149,6 +178,30 @@
     }
   }
 
+
+  // ---- structure analysis of the set's tracks ----
+  // Opening a set analyses its tracks from the audio (and with CUE-DETR when installed).
+  $effect(() => {
+    const id = set?.id;
+    if (id == null) return;
+    untrack(() => structureApi.analyze(set?.trackIds ?? [], true).catch(() => {}));
+  });
+  // New analyses of tracks in this set: plan again (and the mix, unless it plays).
+  let reload: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    void structure.version;
+    untrack(() => {
+      const ids = new Set(set?.trackIds ?? []);
+      if (!structure.last.some((id) => ids.has(id))) return;
+      clearTimeout(reload);
+      reload = setTimeout(async () => {
+        if (!set || busy || waiting) return;
+        if (plan) await run();
+        if (ed.data && !ed.playing) await ed.load(set.id, { level, curve, regenerate: true });
+      }, 2000);
+    });
+  });
+  onDestroy(() => clearTimeout(reload));
 
   // ---- listening and editing: the set's mix, shared with the Mix view ----
   const ed = new MixEditor();
@@ -408,9 +461,18 @@
             {t("planner.harmony", { ok: counts.ok, count: plan.transitions.length })} · {t("planner.tempoRange", { pitch: maxPitch.toFixed(0) })}{#if counts.boost} · {t("planner.boosts", { count: counts.boost })}{/if}{#if counts.warn} · {t("planner.hardOnes", { count: counts.warn })}{/if}
           </span>
         </div>
-        <button class="btn primary" onclick={apply} disabled={busy || applied}>
-          {#if applied}<Check size={15} /> {t("planner.saved")}{:else}<Check size={15} /> {keepOrder ? t("planner.saveCues") : t("planner.applyAll")}{/if}
-        </button>
+        {#if waiting}
+          <span class="waiting"><LoaderCircle size={14} class="spin" /> {t("planner.structure.waiting", { count: waiting.length })}</span>
+          <button class="btn ghost" onclick={() => (skipWait = true)}>{t("planner.structure.skip")}</button>
+        {:else if set && structure.stale.has(set.id) && !busy}
+          <button class="btn primary" onclick={async () => { applied = false; await run(); await apply(); }}>
+            <Sparkles size={15} /> {t("planner.structure.reapply")}
+          </button>
+        {:else}
+          <button class="btn primary" onclick={apply} disabled={busy || applied}>
+            {#if applied}<Check size={15} /> {t("planner.saved")}{:else}<Check size={15} /> {keepOrder ? t("planner.saveCues") : t("planner.applyAll")}{/if}
+          </button>
+        {/if}
       </div>
 
       <div class="bars" role="img" aria-label={t("planner.energyBars")}>
@@ -440,6 +502,7 @@
             <span class="readout en" title={t("planner.energy")}>E {pt.energy.toFixed(1)}</span>
             <span class="readout bpm">{pt.bpm.toFixed(2)}</span>
             <span class="keypill" style:--k={keyColor(pt.key)}>{pt.key || "?"}</span>
+            {#if pt.downbeatShift}<span class="shift" title={t("library.structure.shift", { count: pt.downbeatShift })}>{t("planner.structure.shiftBadge", { count: pt.downbeatShift })}</span>{/if}
           </div>
           {#if plan.transitions[i]}
             {@const tr = plan.transitions[i]}
@@ -883,5 +946,20 @@
     background: var(--surface-3);
     border-radius: 4px;
     padding: 0 6px;
+  }
+  .waiting {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-2);
+    font-size: 12px;
+  }
+  .shift {
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 11px;
+    white-space: nowrap;
   }
 </style>
