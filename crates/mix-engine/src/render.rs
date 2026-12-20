@@ -7,6 +7,7 @@
 //! track's beat.
 
 use std::path::Path;
+use std::sync::mpsc;
 
 use crate::EngineError;
 use crate::beats::BeatMap;
@@ -47,6 +48,54 @@ struct Chain {
     volume: f32,
     /// The deck was positioned for this set frame (opened ahead of time).
     started: bool,
+    /// Its deck is being opened on the helper thread.
+    waiting: bool,
+    /// It came in before its deck was ready (counted once).
+    late: bool,
+}
+
+/// A deck to open on the helper thread, positioned at `at` (track seconds).
+struct OpenReq {
+    generation: u64,
+    segment: usize,
+    track: usize,
+    path: String,
+    rate: u32,
+    at: f64,
+    ratio: f64,
+}
+
+struct OpenDone {
+    generation: u64,
+    segment: usize,
+    track: usize,
+    result: Result<Deck, EngineError>,
+}
+
+/// The helper thread that opens decks while the set plays.
+struct Opener {
+    tx: mpsc::Sender<OpenReq>,
+    rx: mpsc::Receiver<OpenDone>,
+}
+
+impl Opener {
+    fn start() -> Opener {
+        let (tx, req_rx) = mpsc::channel::<OpenReq>();
+        let (done_tx, rx) = mpsc::channel::<OpenDone>();
+        std::thread::Builder::new()
+            .name("set-mix-opener".into())
+            .spawn(move || {
+                for r in req_rx {
+                    let result = Deck::new(Path::new(&r.path), r.rate).and_then(|mut d| d.seek(r.at, r.ratio).map(|()| d));
+                    let done = OpenDone { generation: r.generation, segment: r.segment, track: r.track, result };
+                    if done_tx.send(done).is_err() {
+                        break;
+                    }
+                }
+            })
+            .expect("opener thread");
+        Opener { tx, rx }
+    }
 }
 
 pub struct Renderer {
@@ -67,6 +116,11 @@ pub struct Renderer {
     rendered: u64,
     /// Loop jumps since the last `seek`: (rendered frames when it jumped, set seconds jumped to).
     jumps: Vec<(u64, f64)>,
+    opener: Option<Opener>,
+    /// Bumped whenever the chains are dropped, so late helper results are ignored.
+    generation: u64,
+    /// Decks that were not ready when their track came in.
+    pub late_opens: u32,
 }
 
 impl Renderer {
@@ -89,6 +143,9 @@ impl Renderer {
             looping: None,
             rendered: 0,
             jumps: Vec::new(),
+            opener: None,
+            generation: 0,
+            late_opens: 0,
         })
     }
 
@@ -132,8 +189,16 @@ impl Renderer {
         std::mem::take(&mut self.jumps)
     }
 
+    /// Open decks that come in later on a helper thread (for live playback,
+    /// where a slow disk must not stall the audio). Off: opened in line, as
+    /// export and tests want.
+    pub fn set_background_open(&mut self, on: bool) {
+        self.opener = if on { self.opener.take().or_else(|| Some(Opener::start())) } else { None };
+    }
+
     fn reposition(&mut self, set_secs: f64) {
         self.chains.clear();
+        self.generation += 1;
         self.limiter.reset();
         let target = self.frame(set_secs);
         self.pos = self.frame(set_secs - PREROLL_SECS).min(target);
@@ -157,6 +222,7 @@ impl Renderer {
         self.timeline = Timeline::build(&doc);
         self.doc = doc;
         self.chains.clear();
+        self.generation += 1;
         // The loop stays, clamped to the new length.
         let rate = self.rate as f64;
         let region = self.looping.map(|(a, b)| (a as f64 / rate, b as f64 / rate));
@@ -236,6 +302,31 @@ impl Renderer {
         let seg = self.timeline.segments[segment].clone();
         let track = &self.doc.tracks[seg.track];
         let rate = self.rate as f32;
+        let ahead = at_set < seg.set_start;
+        if ahead && let Some(op) = &self.opener {
+            let req = OpenReq {
+                generation: self.generation,
+                segment,
+                track: seg.track,
+                path: track.path.clone(),
+                rate: self.rate,
+                at: seg.track_start,
+                ratio: seg.ratio,
+            };
+            if op.tx.send(req).is_ok() {
+                return Chain {
+                    segment,
+                    deck: None,
+                    iso: Isolator::new(rate),
+                    filter: DjFilter::new(rate),
+                    echo: Echo::new(rate),
+                    volume: self.deck_state(segment, seg.set_start).volume,
+                    started: false,
+                    waiting: true,
+                    late: false,
+                };
+            }
+        }
         let deck = match Deck::new(Path::new(&track.path), self.rate) {
             Ok(mut d) => match d.seek(seg.track_time(at_set.max(seg.set_start)), seg.ratio) {
                 Ok(()) => Some(d),
@@ -257,6 +348,33 @@ impl Renderer {
             echo: Echo::new(rate),
             volume: self.deck_state(segment, at_set.max(seg.set_start)).volume,
             started: at_set > seg.set_start,
+            waiting: false,
+            late: false,
+        }
+    }
+
+    /// Hand decks the helper finished to their chains.
+    fn collect_opened(&mut self) {
+        let Some(op) = &self.opener else { return };
+        let done: Vec<OpenDone> = op.rx.try_iter().collect();
+        for d in done {
+            if d.generation != self.generation {
+                continue;
+            }
+            match d.result {
+                Ok(deck) => {
+                    if let Some(c) = self.chains.iter_mut().find(|c| c.segment == d.segment && c.waiting) {
+                        c.deck = Some(deck);
+                        c.waiting = false;
+                    }
+                }
+                Err(e) => {
+                    if let Some(c) = self.chains.iter_mut().find(|c| c.segment == d.segment) {
+                        c.waiting = false;
+                    }
+                    self.fail(d.track, e);
+                }
+            }
         }
     }
 
@@ -272,6 +390,7 @@ impl Renderer {
         let t0 = self.position();
         let t1 = (self.pos + frames as u64) as f64 / self.rate as f64;
 
+        self.collect_opened();
         // Open decks coming in soon (positioned at their start), and the ones
         // already playing (after a seek).
         for s in 0..self.timeline.segments.len() {
@@ -296,6 +415,10 @@ impl Renderer {
             let buf = &mut self.buf[..frames * 2];
             buf.fill(0.0);
             if from < to {
+                if c.waiting && !c.late {
+                    c.late = true;
+                    self.late_opens += 1;
+                }
                 if let Some(deck) = c.deck.as_mut() {
                     if !c.started {
                         c.started = true;
@@ -529,6 +652,31 @@ pub(crate) mod tests {
         let mut out = vec![0.0; RATE as usize * 8 * 2];
         assert_eq!(r.render(&mut out), RATE as usize * 8, "never runs out while looping");
         assert!(r.loop_jumps().iter().all(|j| j.1 == 25.0));
+    }
+
+    #[test]
+    fn background_opening_sounds_the_same() {
+        let d = tempfile::tempdir().unwrap();
+        let all = render_all(&mut Renderer::new(doc(d.path()), RATE).unwrap());
+        let mut r = Renderer::new(doc(d.path()), RATE).unwrap();
+        r.set_background_open(true);
+        let mut got = Vec::new();
+        let mut chunk = vec![0.0; RATE as usize / 2 * 2];
+        loop {
+            let n = r.render(&mut chunk);
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&chunk[..n * 2]);
+            // Real playback leaves the helper seconds; a test gives it a moment.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(r.late_opens, 0);
+        // Chunk sizes differ, so the last block may run a few frames longer.
+        assert!(got.len().abs_diff(all.len()) <= 64 * 2);
+        let n = got.len().min(all.len());
+        let diff = got[..n].iter().zip(&all[..n]).map(|(a, b)| (a - b) * (a - b)).sum::<f32>() / n as f32;
+        assert!(10.0 * diff.max(1e-20).log10() < -50.0);
     }
 
     #[test]

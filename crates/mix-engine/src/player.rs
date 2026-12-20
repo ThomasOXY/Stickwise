@@ -252,6 +252,7 @@ impl Player {
                     let rate = config.sample_rate;
                     let channels = config.channels as usize;
                     let mut renderer = Renderer::new(doc, rate)?;
+                    renderer.set_background_open(true);
                     renderer.seek(0.0);
                     let shared = Arc::new(Shared::default());
                     let (prod, mut cons) = ring(rate);
