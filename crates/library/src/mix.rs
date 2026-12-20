@@ -6,6 +6,19 @@ use rusqlite::{OptionalExtension, params};
 use crate::{Library, Result};
 
 impl Library {
+    /// Store a track's energy computed from its waveform (1..=10).
+    pub fn set_energy_calc(&self, id: i64, energy: f64) -> Result<()> {
+        self.conn.execute("UPDATE tracks SET energy_calc = ?1 WHERE id = ?2", params![energy, id])?;
+        Ok(())
+    }
+
+    /// Tracks with an analysis but no computed energy yet.
+    pub fn tracks_missing_energy_calc(&self) -> Result<Vec<i64>> {
+        let mut st = self.conn.prepare("SELECT id FROM tracks WHERE energy_calc = 0 AND anlz != '' ORDER BY id")?;
+        let ids = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
+    }
+
     /// The stored transition between two tracks of a set: (JSON body, edited).
     pub fn set_transition(&self, set_id: i64, from: i64, to: i64) -> Result<Option<(String, bool)>> {
         Ok(self
@@ -65,6 +78,16 @@ mod tests {
         }
         let set = lib.create_playlist(0, "Sobota", false, true).unwrap();
         (lib, set)
+    }
+
+    #[test]
+    fn computed_energy_is_stored() {
+        let (lib, _) = lib_with_set();
+        lib.conn.execute("UPDATE tracks SET anlz = '/a.DAT' WHERE id IN (1, 2)", []).unwrap();
+        assert_eq!(lib.tracks_missing_energy_calc().unwrap(), vec![1, 2]);
+        lib.set_energy_calc(1, 6.5).unwrap();
+        assert_eq!(lib.tracks_missing_energy_calc().unwrap(), vec![2]);
+        assert_eq!(lib.track(1).unwrap().unwrap().energy_calc, 6.5);
     }
 
     #[test]

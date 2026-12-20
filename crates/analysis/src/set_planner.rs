@@ -156,6 +156,26 @@ pub struct SetPlan {
     pub target: Vec<f64>,
 }
 
+/// Keys next to `key` on the Camelot wheel, as Camelot names: `same`,
+/// `+1` / `-1` (a step around the wheel), `relative` (A ↔ B), `+2` (energy boost).
+/// Unknown key: empty.
+pub fn camelot_neighbours(key: &str, relations: &[&str]) -> Vec<String> {
+    let Some((n, major)) = camelot(key) else { return Vec::new() };
+    let name = |n: u8, major: bool| format!("{}{}", n, if major { "B" } else { "A" });
+    let step = |d: i32| ((n as i32 - 1 + d).rem_euclid(12) + 1) as u8;
+    relations
+        .iter()
+        .filter_map(|r| match *r {
+            "same" => Some(name(n, major)),
+            "+1" => Some(name(step(1), major)),
+            "-1" => Some(name(step(-1), major)),
+            "relative" => Some(name(n, !major)),
+            "+2" => Some(name(step(2), major)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Camelot from a key name: "8A", "08B", "Am", "F#m", "Db" …
 pub fn camelot(key: &str) -> Option<(u8, bool)> {
     let k = key.trim();
@@ -750,6 +770,15 @@ pub fn energy(columns: &[Bands], rate: f32, from_ms: u32, to_ms: u32, bpm: f64) 
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn camelot_wheel_neighbours() {
+        assert_eq!(camelot_neighbours("8A", &["same", "+1", "-1", "relative"]), vec!["8A", "9A", "7A", "8B"]);
+        assert_eq!(camelot_neighbours("Am", &["same"]), vec!["8A"]);
+        assert_eq!(camelot_neighbours("12B", &["+1", "+2"]), vec!["1B", "2B"]);
+        assert_eq!(camelot_neighbours("1A", &["-1"]), vec!["12A"]);
+        assert!(camelot_neighbours("?", &["same"]).is_empty());
+    }
 
     #[test]
     fn pick_energy_prefers_tag() {
