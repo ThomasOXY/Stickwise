@@ -364,31 +364,46 @@ pub fn analyze(input: &Input) -> Vec<Suggestion> {
         }
     }
 
-    // Mix out: where the outro starts, otherwise 32 bars before the music
-    // ends on the phrase grid — but never inside the last drop. When the
-    // music calms down after it (a fifth below the drop for a phrase), mix
-    // out there; when the drop runs to the end (short edits), 16 bars
-    // before the end, so the drop plays out and a blend ends with the track.
-    let last_drop = out
+    let mix_out = place_mix_out(&out, &total, end_bar, &on_phrase);
+    if let Some(m) = mix_out.filter(|&m| m > 0) {
+        out.retain(|s| !(s.bar.abs_diff(m + 1) < BLOCK && matches!(s.kind, Kind::Up | Kind::Down)));
+        out.push(Suggestion {
+            ai: false,
+            kind: Kind::MixOut,
+            time_ms: bars[m].start_ms,
+            bar: m + 1,
+            label: "Mix out".into(),
+            confidence: 0.8,
+        });
+    }
+    out.sort_by_key(|s| s.time_ms);
+    out
+}
+
+/// Where to mix out (0-based bar): where the outro starts, otherwise 32
+/// bars before the music ends on the phrase grid — but never inside the
+/// last drop. When the music calms down after it (a fifth below the drop
+/// for a phrase), mix out there; when the drop runs to the end (short
+/// edits), 16 bars before the end, so the drop plays out and a blend ends
+/// with the track. `bar_energy` is the level of each bar (any scale).
+pub fn place_mix_out(points: &[Suggestion], bar_energy: &[f32], end_bar: usize, on_phrase: &dyn Fn(usize) -> bool) -> Option<usize> {
+    let mean = |a: usize, b: usize| {
+        let (a, b) = (a.min(bar_energy.len()), b.min(bar_energy.len()));
+        if b <= a { 0.0 } else { bar_energy[a..b].iter().sum::<f32>() / (b - a) as f32 }
+    };
+    let last_drop = points.iter().filter(|s| s.kind == Kind::Drop).map(|s| s.bar - 1).max().unwrap_or(0);
+    let drop_level = mean(last_drop, last_drop + PHRASE);
+    let calm = points
         .iter()
-        .filter(|s| s.kind == Kind::Drop)
-        .map(|s| s.bar - 1)
-        .max()
-        .unwrap_or(0);
-    let drop_level = mean(&total, last_drop, last_drop + PHRASE);
-    let calm = out
-        .iter()
+        .filter(|s| matches!(s.kind, Kind::Down | Kind::Break))
         .map(|s| s.bar - 1)
         .filter(|&b| b >= last_drop + PHRASE && b + PHRASE <= end_bar)
-        .filter(|&b| out.iter().any(|s| s.bar - 1 == b && matches!(s.kind, Kind::Down | Kind::Break)))
-        .find(|&b| mean(&total, b, b + PHRASE) < 0.8 * drop_level);
-    let mix_out = match out.iter().find(|s| s.kind == Kind::Outro) {
+        .filter(|&b| mean(b, b + PHRASE) < 0.8 * drop_level)
+        .min();
+    match points.iter().find(|s| s.kind == Kind::Outro) {
         Some(o) => Some(o.bar - 1),
         None if end_bar > 24 => {
-            let mut m = end_bar
-                .saturating_sub(32)
-                .max(last_drop + PHRASE)
-                .min(end_bar - PHRASE);
+            let mut m = end_bar.saturating_sub(32).max(last_drop + PHRASE).min(end_bar - PHRASE);
             while m > 0 && !on_phrase(m) {
                 m -= 1;
             }
@@ -407,20 +422,17 @@ pub fn analyze(input: &Input) -> Vec<Suggestion> {
             Some(m)
         }
         None => None,
-    };
-    if let Some(m) = mix_out.filter(|&m| m > 0) {
-        out.retain(|s| !(s.bar.abs_diff(m + 1) < BLOCK && matches!(s.kind, Kind::Up | Kind::Down)));
-        out.push(Suggestion {
-            ai: false,
-            kind: Kind::MixOut,
-            time_ms: bars[m].start_ms,
-            bar: m + 1,
-            label: "Mix out".into(),
-            confidence: 0.8,
-        });
     }
-    out.sort_by_key(|s| s.time_ms);
-    out
+}
+
+/// Name of a CUE-DETR cache file: FNV-1a of source, path and size.
+pub fn ai_cache_key(source: &str, file_path: &str, size: u64) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in format!("{source}|{file_path}|{size}").bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
 }
 
 /// A cue candidate from CUE-DETR.
@@ -750,6 +762,33 @@ mod tests {
         let s = analyze(&Input { beats: &beats, columns: &cols, rate: 150.0, bpm: 128.0 });
         let out = s.iter().find(|x| x.kind == Kind::MixOut).expect("mix out").bar;
         assert_eq!(out, 65, "16 bars before the end: {s:?}");
+    }
+
+    #[test]
+    fn ai_cache_key_is_stable() {
+        assert_eq!(ai_cache_key("library", "/a/b.mp3", 123), "fa78da7225ad6815");
+    }
+
+    fn point(kind: Kind, bar: usize) -> Suggestion {
+        Suggestion { kind, ai: false, time_ms: 0, bar, label: String::new(), confidence: 1.0 }
+    }
+
+    #[test]
+    fn place_mix_out_rules() {
+        let phrase = |b: usize| b % 8 == 0;
+        // Outro wins.
+        let p = [point(Kind::Drop, 41), point(Kind::Outro, 73)];
+        assert_eq!(place_mix_out(&p, &[1.0; 84], 84, &phrase), Some(72));
+        // Calm part after the last drop (0-based bar 68).
+        let mut energy = vec![1.0; 84];
+        energy[68..].fill(0.4);
+        let p = [point(Kind::Drop, 41), point(Kind::Down, 69)];
+        assert_eq!(place_mix_out(&p, &energy, 84, &phrase), Some(68));
+        // The drop runs to the end: 16 bars before it, on a phrase.
+        let p = [point(Kind::Drop, 41)];
+        assert_eq!(place_mix_out(&p, &[1.0; 80], 80, &phrase), Some(64));
+        // Too short for a mix out.
+        assert_eq!(place_mix_out(&[], &[1.0; 20], 20, &phrase), None);
     }
 
     #[test]

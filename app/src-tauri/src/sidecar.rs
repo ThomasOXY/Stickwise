@@ -225,13 +225,7 @@ impl Sidecar {
 
     /// Cache key: stick name, path on the stick and file size.
     pub fn key(stick: &str, file_path: &str, size: u64) -> String {
-        // FNV-1a, enough to name a cache file.
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in format!("{stick}|{file_path}|{size}").bytes() {
-            h ^= b as u64;
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-        format!("{h:016x}")
+        analysis::smart_cue::ai_cache_key(stick, file_path, size)
     }
 
     pub fn cached(&self, key: &str) -> Option<AiCues> {
