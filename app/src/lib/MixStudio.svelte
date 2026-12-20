@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { ArrowLeft, ChevronLeft, ChevronRight, Info, Maximize2, Minus, Pause, Play, Plus, Redo2, Repeat, RotateCcw, Rows3, TriangleAlert, Undo2, X } from "@lucide/svelte";
-  import { keyColor } from "./format";
+  import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Info, Lock, Maximize2, Minus, Pause, Play, Plus, Redo2, Repeat, RotateCcw, Rows3, SkipForward, Undo2, X } from "@lucide/svelte";
+  import TransitionEditor from "./TransitionEditor.svelte";
+  import { keyColor, time } from "./format";
   import { t } from "./i18n.svelte";
   import MixArrangement from "./MixArrangement.svelte";
   import type { MixEditor } from "./mixEditor.svelte";
-  import { LANES, LANE_FLOOR_DB, lengthBeats, valueAt, valueLabel } from "./mixMath";
-  import MixStrip from "./MixStrip.svelte";
+  import { LANE_FLOOR_DB, lengthBeats } from "./mixMath";
   import { app } from "./state.svelte";
-  import { clampView, fit, toSecs, zoomAt, type View } from "./studioMath";
+  import { clampView, fit, rowOf, toSecs, toX, zoomAt, type View } from "./studioMath";
   import { STYLE_LABELS, type Style } from "./waveform";
 
   const STYLES: Style[] = ["three-band", "color", "mono"];
@@ -74,10 +74,6 @@
   const setBpm = $derived(data?.timeline.setBpm[ed.sel] ?? 0);
   const pitch = $derived(b && b.bpm > 0 && setBpm > 0 ? (setBpm / b.bpm - 1) * 100 : 0);
   const fmt = (n: number) => `${n > 0 ? "+" : ""}${n.toFixed(1)}`;
-  const words = $derived({ kill: t("planner.editor.kill"), off: t("planner.editor.off") });
-  const lane = $derived(LANES.find((l) => l.id === ed.lane)!);
-  const nowA = $derived(tr ? valueAt(tr.a[ed.lane], ed.beat, lane.def) : lane.def);
-  const nowB = $derived(tr ? valueAt(tr.b[ed.lane], ed.beat, lane.def) : lane.def);
   const bar = (beat: number) => Math.floor(beat / 4) + 1;
   const swapBeat = $derived(tr?.b.low?.find((p) => p.value > LANE_FLOOR_DB)?.beat ?? null);
   const stickText = $derived(
@@ -128,105 +124,140 @@
       step(-1);
     }
   }
+
+  // ---- the whole set above the editor: shown, or hidden to give the editor the room ----
+  let collapsed = $state(localStorage.getItem("studio-collapsed") === "1");
+  function toggleSet() {
+    collapsed = !collapsed;
+    localStorage.setItem("studio-collapsed", collapsed ? "1" : "0");
+  }
+  let focusX = $state<[number, number] | null>(null);
+  let stageW = $state(1000);
+
+  // ---- overview strip ----
+  let ovW = $state(1000);
+  const ov = (secs: number) => (secs / Math.max(1, total)) * ovW;
+  function ovClick(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const s = ((e.clientX - r.left) / r.width) * total;
+    view = clampView({ ...view, start: s - width / view.pxPerSec / 2 }, width, total, maxPx);
+    ed.seek(s);
+  }
 </script>
 
 <svelte:window onkeydown={onKey} />
 
 {#if data}
-  <div class="studio">
+  <div class="studio" bind:clientWidth={stageW}>
     <header class="bar">
       <button class="btn ghost" onclick={onplan} title="Esc"><ArrowLeft size={14} /> {t("planner.editor.plan")}</button>
-
+      <i class="div"></i>
       <div class="nav">
         <button class="btn icon ghost" onclick={() => step(-1)} disabled={ed.sel === 0} aria-label="◀"><ChevronLeft size={15} /></button>
-        <span class="readout n">{ed.sel + 1}/{count}</span>
+        <span class="readout n">{ed.sel + 1} / {count}</span>
         <button class="btn icon ghost" onclick={() => step(1)} disabled={ed.sel >= count - 1} aria-label="▶"><ChevronRight size={15} /></button>
       </div>
       {#if a && b}
-        <button class="names" onclick={focus} title={t("planner.studio.focus")}>
-          <span class="da">{a.title}</span>
+        <button class="pair" onclick={focus} title={t("planner.studio.focus")}>
+          <span class="ca">{a.title}</span>
           <span class="keypill" style:--k={keyColor(keyOf(a.id))}>{keyOf(a.id) || "?"}</span>
           <span class="arrow">→</span>
-          <span class="db">{b.title}</span>
+          <span class="cb">{b.title}</span>
           <span class="keypill" style:--k={keyColor(keyOf(b.id))}>{keyOf(b.id) || "?"}</span>
-          {#if tr?.edited}<span class="badge">{t("planner.editor.edited")}</span>{/if}
+          {#if tr?.edited}<span class="edited"><i></i>{t("planner.editor.edited")}</span>{/if}
         </button>
       {/if}
-
+      <span class="spacer"></span>
       {#if tr}
-        <select value={tr.technique} onchange={(e) => ed.setTechnique((e.target as HTMLSelectElement).value)} aria-label={t("planner.editor.technique")}>
-          {#each TECHNIQUES as id}<option value={id}>{t(`planner.editor.techniques.${id}`)}</option>{/each}
-        </select>
+        <label class="field technique">
+          <select value={tr.technique} onchange={(e) => ed.setTechnique((e.target as HTMLSelectElement).value)} aria-label={t("planner.editor.technique")}>
+            {#each TECHNIQUES as id}<option value={id}>{t(`planner.editor.techniques.${id}`)}</option>{/each}
+          </select>
+          <ChevronDown size={13} />
+        </label>
         {#if tr.technique === "long-blend"}
-          <div class="seg small" title={t("planner.editor.length")}>
-            {#each LENGTHS as n}<button class:on={tr.bars === n} onclick={() => ed.setBars(n)}>{n}</button>{/each}
-          </div>
+          <label class="field" title={t("planner.editor.length")}>
+            <select value={String(tr.bars)} onchange={(e) => ed.setBars(Number((e.target as HTMLSelectElement).value))}>
+              {#each LENGTHS as n}<option value={String(n)}>{n}</option>{/each}
+            </select>
+            <span class="unit">{t("planner.studio.barsShort")}</span>
+          </label>
         {:else}
-          <span class="sub" title={t("planner.editor.lengthFixed")}>{t("planner.editor.realLength", { bars: Math.round(lengthBeats(tr) / 4) })}</span>
+          <span class="field static" title={t("planner.editor.lengthFixed")}><b class="readout">{Math.round(lengthBeats(tr) / 4)}</b><span class="unit">{t("planner.studio.barsShort")}</span></span>
         {/if}
-        <span class="tempo readout" class:warn={tr.tempoMode === "native"} title={tr.tempoMode === "native" ? t("planner.editor.tempoNative", { diff: fmt((b?.bpm ?? 0) - setBpm) }) : t("planner.editor.tempoHold", { from: (b?.bpm ?? 0).toFixed(1), to: setBpm.toFixed(1), pct: fmt(pitch) })}>
-          {tr.tempoMode === "native" ? t("planner.editor.ownTempo") : `${fmt(pitch)} %`}
+        <span class="field static" class:warn={tr.tempoMode === "native"} title={tr.tempoMode === "native" ? t("planner.editor.tempoNative", { diff: fmt((b?.bpm ?? 0) - setBpm) }) : t("planner.editor.tempoHold", { from: (b?.bpm ?? 0).toFixed(1), to: setBpm.toFixed(1), pct: fmt(pitch) })}>
+          <span class="cb">B</span>
+          <b class="readout">{tr.tempoMode === "native" ? t("planner.editor.ownTempo") : `${fmt(pitch)} %`}</b>
+          {#if tr.tempoMode !== "native"}<Lock size={11} />{/if}
         </span>
       {/if}
-
-
-      <div class="transport">
-        <button class="btn primary icon" onclick={() => ed.toggle()} title="Space" aria-label={ed.playing ? t("planner.editor.pause") : t("planner.mix.play")}>
-          {#if ed.playing}<Pause size={15} />{:else}<Play size={14} fill="currentColor" />{/if}
+      <i class="div"></i>
+      <div class="group">
+        <button class="btn primary" onclick={() => ed.toggle()} title="Space">
+          {#if ed.playing}<Pause size={14} /> {t("planner.editor.pause")}{:else}<Play size={13} /> {t("planner.studio.playSet")}{/if}
         </button>
-        <button class="btn" onclick={() => { focus(); ed.playTransition(); }} title={t("planner.editor.play")}><Play size={12} /> {t("planner.studio.transition")}</button>
-        <button class="btn icon" class:on={ed.looping} onclick={() => ed.toggleLoop()} title="{t('planner.editor.loop')} (L)" aria-label={t("planner.editor.loop")}><Repeat size={14} /></button>
-        <button class="btn icon ghost" onclick={() => ed.undo()} disabled={!ed.canUndo} title="{t('planner.editor.undo')} (⌘Z)" aria-label={t("planner.editor.undo")}><Undo2 size={14} /></button>
-        <button class="btn icon ghost" onclick={() => ed.redo()} disabled={!ed.canRedo} title="{t('planner.editor.redo')} (⇧⌘Z)" aria-label={t("planner.editor.redo")}><Redo2 size={14} /></button>
-        <button class="btn icon ghost" onclick={() => ed.resetToTechnique()} title={t("planner.editor.reset")} aria-label={t("planner.editor.reset")}><RotateCcw size={14} /></button>
+        <button class="btn outline" onclick={() => { focus(); ed.playTransition(); }} title={t("planner.editor.play")}><SkipForward size={13} /> {t("planner.studio.transition")}</button>
+        <button class="btn icon ghost" class:on={ed.looping} onclick={() => ed.toggleLoop()} title="{t('planner.editor.loop')} (L)" aria-label={t("planner.editor.loop")}><Repeat size={15} /></button>
+        <button class="btn icon ghost" onclick={() => ed.undo()} disabled={!ed.canUndo} title="{t('planner.editor.undo')} (⌘Z)" aria-label={t("planner.editor.undo")}><Undo2 size={15} /></button>
+        <button class="btn icon ghost" onclick={() => ed.redo()} disabled={!ed.canRedo} title="{t('planner.editor.redo')} (⇧⌘Z)" aria-label={t("planner.editor.redo")}><Redo2 size={15} /></button>
+        <button class="btn icon ghost" onclick={() => ed.resetToTechnique()} title={t("planner.editor.reset")} aria-label={t("planner.editor.reset")}><RotateCcw size={15} /></button>
       </div>
-
-      <div class="zoom">
-        <button class="btn icon ghost" onclick={() => zoom(1 / 1.5)} title="−" aria-label="−"><Minus size={14} /></button>
-        <button class="btn icon ghost" onclick={() => (view = fit(width, total))} title="0" aria-label={t("planner.studio.fit")}><Maximize2 size={13} /></button>
-        <button class="btn icon ghost" onclick={() => zoom(1.5)} title="+" aria-label="+"><Plus size={14} /></button>
+      <i class="div"></i>
+      <div class="group">
+        <button class="btn icon ghost" onclick={() => zoom(1 / 1.5)} title="−" aria-label="−"><Minus size={15} /></button>
+        <button class="btn icon ghost" onclick={() => (view = fit(width, total))} title="{t('planner.studio.fit')} (0)" aria-label={t("planner.studio.fit")}><Maximize2 size={14} /></button>
+        <button class="btn icon ghost" onclick={() => zoom(1.5)} title="+" aria-label="+"><Plus size={15} /></button>
+        <div class="seg small" role="radiogroup" aria-label={t("planner.studio.waveStyle")} title={t("planner.studio.waveStyle")}>
+          {#each STYLES as st}
+            <button role="radio" aria-checked={ed.waveStyle === st} class:on={ed.waveStyle === st} onclick={() => ed.setWaveStyle(st)}>{STYLE_LABELS[st]}</button>
+          {/each}
+        </div>
+        <button class="btn icon ghost" class:on={!collapsed} onclick={toggleSet} title={t("planner.studio.collapse")} aria-label={t("planner.studio.collapse")}><Rows3 size={15} /></button>
+        {#if !collapsed}
+          <input class="height" type="range" min="40" max="160" step="4" value={ed.rowHeight} oninput={(e) => ed.setRowHeight(Number((e.target as HTMLInputElement).value))} title="{t('planner.studio.height')} (⌥ + / −)" aria-label={t("planner.studio.height")} />
+        {/if}
+        <span class="info" title={stickText}><Info size={15} /></span>
+        <button class="btn icon ghost" onclick={onclose} aria-label={t("planner.close")} title={t("planner.close")}><X size={15} /></button>
       </div>
-      <div class="seg small" role="radiogroup" aria-label={t("planner.studio.waveStyle")} title={t("planner.studio.waveStyle")}>
-        {#each STYLES as st}
-          <button role="radio" aria-checked={ed.waveStyle === st} class:on={ed.waveStyle === st} onclick={() => ed.setWaveStyle(st)}>{STYLE_LABELS[st]}</button>
-        {/each}
-      </div>
-      <label class="height" title={t("planner.studio.height")}>
-        <Rows3 size={14} />
-        <input type="range" min="40" max="160" step="4" value={ed.rowHeight} oninput={(e) => ed.setRowHeight(Number((e.target as HTMLInputElement).value))} aria-label={t("planner.studio.height")} />
-      </label>
-      <span class="info" title={stickText}><Info size={14} /></span>
-      <button class="btn icon ghost" onclick={onclose} aria-label={t("planner.close")} title={t("planner.close")}><X size={15} /></button>
     </header>
 
     <div class="overview">
-      <MixStrip
-        timeline={data.timeline}
-        titles={data.doc.tracks.map((x) => x.title)}
-        position={ed.position}
-        onseek={(s) => {
-          view = clampView({ ...view, start: s - width / view.pxPerSec / 2 }, width, total, maxPx);
-          ed.seek(s);
-        }}
-        sel={ed.sel}
-        edited={data.doc.transitions.map((x) => x.edited)}
-        warn={data.doc.transitions.map((x) => x.tempoMode === "native")}
-        viewport={[view.start, toSecs(view, width)]}
-      />
+      <div class="og"><b>{app.currentPlaylist?.name ?? ""}</b> <span class="readout">{time(total)}</span></div>
+      <div class="ocanvas" bind:clientWidth={ovW} onclick={ovClick} role="presentation">
+        {#each data.timeline.segments as s (s.track)}
+          <span class="oseg" class:r1={rowOf(s.track) === 1} class:sel={s.track === ed.sel || s.track === ed.sel + 1} style:left="{ov(s.setStart)}px" style:width="{Math.max(1, ov(s.setEnd) - ov(s.setStart))}px"></span>
+        {/each}
+        {#each data.timeline.transitions as [s0, s1], i (i)}
+          {#if data.doc.transitions[i]?.edited}<span class="odot" style:left="{ov((s0 + s1) / 2)}px"></span>{/if}
+          {#if i === ed.sel}<span class="osel" style:left="{ov(s0)}px" style:width="{Math.max(3, ov(s1) - ov(s0))}px"></span>{/if}
+        {/each}
+        {#if !collapsed}<span class="oview" style:left="{ov(view.start)}px" style:width="{Math.max(4, ov(toSecs(view, width)) - ov(view.start))}px"></span>{/if}
+        <span class="ohead" style:left="{ov(ed.position)}px"></span>
+      </div>
     </div>
 
-    <div class="status">
-      {#if warnings.length}
-        <span class="warnings" title={warnings.join("\n")}><TriangleAlert size={12} /> {warnings[0]}{warnings.length > 1 ? ` (+${warnings.length - 1})` : ""}</span>
-      {/if}
-      <span class="now">
-        <i class="dot l-{ed.lane}"></i>{t(`planner.editor.lanes.${ed.lane}`)}
-        <span class="da">A</span> <b class="readout">{valueLabel(ed.lane, nowA, words)}</b>
-        <span class="db">B</span> <b class="readout">{valueLabel(ed.lane, nowB, words)}</b>
-      </span>
-    </div>
+    {#if !collapsed}
+      <MixArrangement {ed} bind:view bind:width maxPxPerSec={maxPx} onfocus={focus} bind:focusX />
+      <svg class="wedge" width={stageW} height="30" aria-hidden="true">
+        {#if focusX}
+          <polygon points="{focusX[0]},0 {focusX[1]},0 {stageW},30 72,30" />
+          <line x1={focusX[0]} y1="0" x2="72" y2="30" />
+          <line x1={focusX[1]} y1="0" x2={stageW} y2="30" />
+        {/if}
+      </svg>
+    {/if}
 
-    <MixArrangement {ed} bind:view bind:width maxPxPerSec={maxPx} onfocus={focus} />
+    <TransitionEditor {ed} {warnings} expanded={collapsed} />
+
+    <footer class="hints">
+      <span><kbd>Space</kbd>{t("planner.studio.keys.play")}</span>
+      <span><kbd>← →</kbd>{t("planner.studio.keys.nav")}</span>
+      <span><kbd>{t("planner.studio.keysScroll")}</kbd>{t("planner.studio.keys.pan")}</span>
+      <span><kbd>{t("planner.studio.keysZoom")}</kbd>{t("planner.studio.keys.zoom")}</span>
+      <span><kbd>{t("planner.studio.keysClick")}</kbd>{t("planner.studio.keys.click")}</span>
+      <span><kbd>{t("planner.studio.keysDbl")}</kbd>{t("planner.studio.keys.dbl")}</span>
+      <span class="right">{t("planner.studio.oneMix", { total: time(total) })}</span>
+    </footer>
   </div>
 {/if}
 
@@ -237,154 +268,264 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    background: var(--bg);
+    margin: -8px -14px -10px;
   }
   .bar {
+    flex: none;
+    height: 44px;
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 40px;
-    flex-wrap: nowrap;
+    padding: 0 12px;
+    background: var(--surface-1);
+    border-bottom: 1px solid var(--border);
     overflow: hidden;
+  }
+  .div {
+    flex: none;
+    width: 1px;
+    height: 20px;
+    background: var(--border);
   }
   .nav {
     display: flex;
     align-items: center;
   }
   .n {
-    min-width: 34px;
+    min-width: 44px;
     text-align: center;
-    font-size: 14px;
+    font-size: 15px;
   }
-  .names {
+  .pair {
     display: flex;
     align-items: center;
     gap: 6px;
     min-width: 0;
-    flex: 1 1 auto;
-    overflow: hidden;
     border: 0;
     background: none;
     padding: 0 4px;
-    font-weight: 600;
     font-size: 13px;
+    font-weight: 500;
     white-space: nowrap;
+    overflow: hidden;
   }
-  .names .da,
-  .names .db {
+  .pair .ca,
+  .pair .cb {
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 22vw;
+    max-width: 16vw;
   }
   .arrow {
     color: var(--text-3);
   }
-  .da {
+  .ca {
     color: var(--accent);
   }
-  .db {
+  .cb {
     color: var(--hc-f);
   }
-  .badge {
-    padding: 1px 6px;
-    border-radius: 5px;
-    font-size: 10.5px;
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  select {
-    height: 30px;
-    border-radius: var(--r-control);
-    border: 0;
-    background: var(--surface-3);
-    color: var(--text);
-    padding: 0 8px;
-    font: inherit;
-    font-size: 12px;
-  }
-  .seg.small > button {
-    height: 26px;
-    padding: 0 8px;
-    font-size: 11.5px;
-  }
-  .tempo {
-    font-size: 14px;
+  .edited {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-size: 11px;
     color: var(--text-2);
+    box-shadow: inset 0 0 0 1px var(--border);
+  }
+  .edited i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .spacer {
+    flex: 1;
+  }
+  .field {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    color: var(--text-2);
+    font-size: 12.5px;
     white-space: nowrap;
   }
-  .tempo.warn {
+  .field select {
+    appearance: none;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    padding: 0;
+    cursor: pointer;
+  }
+  .field.technique select {
+    padding-right: 4px;
+  }
+  .field b {
+    color: var(--text);
+    font-size: 14px;
+  }
+  .field.warn b {
     color: var(--warning);
   }
-  .transport,
-  .zoom {
+  .unit {
+    color: var(--text-3);
+    font-size: 11.5px;
+  }
+  .group {
     display: flex;
-    gap: 4px;
     align-items: center;
+    gap: 4px;
+  }
+  .btn.outline {
+    background: none;
+    box-shadow: inset 0 0 0 1px var(--border);
   }
   .btn.on {
     background: var(--accent-soft);
     color: var(--accent);
   }
-  .height {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--text-3);
+  .seg.small > button {
+    height: 24px;
+    padding: 0 9px;
+    font-size: 11.5px;
   }
-  .height input {
-    width: 80px;
+  .height {
+    width: 64px;
     accent-color: var(--accent);
   }
   .info {
     display: flex;
     color: var(--text-3);
     cursor: help;
+    padding: 0 4px;
   }
-  .sub {
-    font-size: 12px;
+  .overview {
+    flex: none;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    background: var(--bg);
+  }
+  .og {
+    flex: none;
+    width: 72px;
+    padding-left: 12px;
+    font-size: 11px;
     color: var(--text-3);
     white-space: nowrap;
-  }
-  .status {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    min-height: 18px;
-    font-size: 12px;
-  }
-  .warnings {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--warning);
     overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
-  .now {
-    margin-left: auto;
+  .og b {
+    color: var(--text-2);
+    font-weight: 600;
+  }
+  .ocanvas {
+    position: relative;
+    flex: 1;
+    height: 22px;
+    margin-right: 16px;
+    border-radius: 4px;
+    background: var(--surface-1);
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .oseg {
+    position: absolute;
+    top: 3px;
+    height: 7px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+  .oseg.r1 {
+    top: 12px;
+    background: color-mix(in srgb, var(--hc-f) 22%, transparent);
+  }
+  .oseg.sel {
+    background: color-mix(in srgb, var(--accent) 60%, transparent);
+  }
+  .oseg.r1.sel {
+    background: color-mix(in srgb, var(--hc-f) 60%, transparent);
+  }
+  .odot {
+    position: absolute;
+    top: 9px;
+    width: 4px;
+    height: 4px;
+    margin-left: -2px;
+    border-radius: 50%;
+    background: var(--text);
+  }
+  .osel {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: color-mix(in srgb, var(--accent) 25%, transparent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+    border-radius: 2px;
+  }
+  .oview {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-radius: 3px;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.55);
+    background: rgb(255 255 255 / 0.04);
+  }
+  .ohead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--accent);
+  }
+  .wedge {
+    flex: none;
+    display: block;
+  }
+  .wedge polygon {
+    fill: rgb(242 163 58 / 0.06);
+  }
+  .wedge line {
+    stroke: rgb(242 163 58 / 0.35);
+    stroke-width: 1;
+  }
+  .hints {
+    flex: none;
+    height: 32px;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 22px;
+    padding: 0 20px;
+    background: var(--surface-1);
+    border-top: 1px solid var(--hairline);
+    font-size: 11.5px;
     color: var(--text-3);
+    white-space: nowrap;
+    overflow: hidden;
   }
-  .now b {
-    color: var(--text);
-    font-size: 13px;
-    min-width: 54px;
+  .hints span {
+    display: flex;
+    align-items: center;
+    gap: 7px;
   }
-  .dot {
-    display: inline-block;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    margin-right: 2px;
+  .hints kbd {
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--surface-3);
+    color: var(--text-2);
+    font: 500 11px var(--font-ui);
   }
-  .l-volume { background: var(--text); }
-  .l-low { background: var(--hc-b); }
-  .l-mid { background: var(--hc-d); }
-  .l-high { background: var(--hc-g); }
-  .l-filter { background: var(--hc-h); }
-  .l-echo { background: var(--hc-e); }
+  .hints .right {
+    margin-left: auto;
+  }
 </style>

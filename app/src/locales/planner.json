@@ -220,7 +220,40 @@
       "automation": "Automatizace",
       "zoomToEdit": "Přiblížit vybraný přechod a ladit ho",
       "height": "Výška stop",
-      "waveStyle": "Styl waveformy"
+      "waveStyle": "Styl waveformy",
+      "deck": "Deck",
+      "transitionLabel": "Přechod",
+      "into": "{a} do {b}",
+      "barsShort": "taktů",
+      "atHead": "u kurzoru",
+      "ramp": "Náběh",
+      "rampHint": "Každá změna vybraného knobu na obou deckách se rozjede během zvoleného počtu taktů a skončí tam, kde dnes skáče (Střih = skok)",
+      "rampShape": "Tvar náběhu",
+      "linear": "Lineárně",
+      "smooth": "S-křivka",
+      "cut": "Střih",
+      "collapse": "Skrýt / ukázat celý set",
+      "keys": {
+        "play": "Přehrát / pauza",
+        "nav": "Předchozí / další přechod",
+        "pan": "Posun",
+        "zoom": "Zoom kolem kurzoru",
+        "click": "Výběr a kurzor",
+        "dbl": "Hrát odsud"
+      },
+      "keysScroll": "Kolečko",
+      "keysZoom": "⌘ kolečko / pinch",
+      "keysClick": "Klik",
+      "keysDbl": "Dvojklik",
+      "oneMix": "Hraje jako jeden souvislý mix · {total}",
+      "short": {
+        "long-blend": "Blend",
+        "breakdown-blend": "Breakdown",
+        "drop-swap": "Drop swap",
+        "double-drop": "Double drop",
+        "echo-out": "Echo out"
+      },
+      "playSet": "Přehrát set"
     }
   },
   "en": {
@@ -433,7 +466,40 @@
       "automation": "Automation",
       "zoomToEdit": "Zoom to the selected transition to edit it",
       "height": "Track height",
-      "waveStyle": "Waveform style"
+      "waveStyle": "Waveform style",
+      "deck": "Deck",
+      "transitionLabel": "Transition",
+      "into": "{a} into {b}",
+      "barsShort": "bars",
+      "atHead": "at play head",
+      "ramp": "Ramp",
+      "rampHint": "Every change of the selected knob on both decks ramps over the chosen bars and ends where it jumps today (Cut = a jump)",
+      "rampShape": "Ramp shape",
+      "linear": "Linear",
+      "smooth": "S-curve",
+      "cut": "Cut",
+      "collapse": "Hide / show the whole set",
+      "keys": {
+        "play": "Play / pause",
+        "nav": "Previous / next transition",
+        "pan": "Pan",
+        "zoom": "Zoom around pointer",
+        "click": "Select & move play head",
+        "dbl": "Play from here"
+      },
+      "keysScroll": "Scroll",
+      "keysZoom": "⌘ Scroll / pinch",
+      "keysClick": "Click",
+      "keysDbl": "Double-click",
+      "oneMix": "Plays as one continuous mix · {total}",
+      "short": {
+        "long-blend": "Long",
+        "breakdown-blend": "Breakdown",
+        "drop-swap": "Drop swap",
+        "double-drop": "Double drop",
+        "echo-out": "Echo out"
+      },
+      "playSet": "Play set"
     }
   },
   "de": {
@@ -646,7 +712,40 @@
       "automation": "Automation",
       "zoomToEdit": "Zum gewählten Übergang zoomen und ihn bearbeiten",
       "height": "Spurhöhe",
-      "waveStyle": "Wellenform-Stil"
+      "waveStyle": "Wellenform-Stil",
+      "deck": "Deck",
+      "transitionLabel": "Übergang",
+      "into": "{a} in {b}",
+      "barsShort": "Takte",
+      "atHead": "am Abspielkopf",
+      "ramp": "Rampe",
+      "rampHint": "Jede Änderung des gewählten Reglers auf beiden Decks läuft über die gewählten Takte und endet dort, wo sie heute springt (Schnitt = Sprung)",
+      "rampShape": "Rampenform",
+      "linear": "Linear",
+      "smooth": "S-Kurve",
+      "cut": "Schnitt",
+      "collapse": "Ganzes Set aus- / einblenden",
+      "keys": {
+        "play": "Abspielen / Pause",
+        "nav": "Vorheriger / nächster Übergang",
+        "pan": "Verschieben",
+        "zoom": "Zoom um den Zeiger",
+        "click": "Auswählen & Abspielkopf",
+        "dbl": "Ab hier spielen"
+      },
+      "keysScroll": "Scrollen",
+      "keysZoom": "⌘ Scrollen / Pinch",
+      "keysClick": "Klick",
+      "keysDbl": "Doppelklick",
+      "oneMix": "Läuft als ein durchgehender Mix · {total}",
+      "short": {
+        "long-blend": "Lang",
+        "breakdown-blend": "Breakdown",
+        "drop-swap": "Drop Swap",
+        "double-drop": "Double Drop",
+        "echo-out": "Echo Out"
+      },
+      "playSet": "Set abspielen"
     }
   }
 }

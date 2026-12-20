@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   History,
+  applyRamp,
   beatMap,
   constantMap,
   fromY,
@@ -102,4 +103,30 @@ test("history keeps which transition an edit belongs to", () => {
   now.set(2, u2.t);
   const r = h.redo(cur)!;
   assert.deepEqual([r.index, r.t.technique], [2, "t22"]);
+});
+
+test("ramps on a bass swap, and back to a cut", () => {
+  const step: MixPoint[] = [
+    { beat: 0, value: 0, shape: "hold" },
+    { beat: 32, value: -60, shape: "linear" },
+  ];
+  const two = applyRamp(step, 2, "linear");
+  assert.deepEqual(
+    two.map((p) => [p.beat, p.value, p.shape]),
+    [
+      [0, 0, "hold"],
+      [24, 0, "linear"],
+      [32, -60, "linear"],
+    ],
+  );
+  near(valueAt(two, 28, 9), -30);
+  // Longer again after shortening.
+  assert.deepEqual(applyRamp(two, 4, "smooth").map((p) => p.beat), [0, 16, 32]);
+  assert.equal(applyRamp(two, 4, "smooth")[1].shape, "smooth");
+  // A cut: hold until the change.
+  const cut = applyRamp(two, 0, "linear");
+  assert.deepEqual(cut.map((p) => [p.beat, p.shape]), [[0, "hold"], [32, "linear"]]);
+  near(valueAt(cut, 31.9, 9), 0);
+  // A ramp longer than the room there starts at the point before.
+  assert.deepEqual(applyRamp(step, 16, "linear").map((p) => [p.beat, p.shape]), [[0, "linear"], [32, "linear"]]);
 });

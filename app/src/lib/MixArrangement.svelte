@@ -1,11 +1,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import CurveLane from "./CurveLane.svelte";
   import { keyColor, time } from "./format";
   import { app } from "./state.svelte";
   import { t, type Key } from "./i18n.svelte";
   import type { MixEditor } from "./mixEditor.svelte";
-  import { LANES, snapBar, valueAt, type MixPoint } from "./mixMath";
+  import { snapBar, valueAt } from "./mixMath";
   import { clampView, follow, rowOf, toSecs, toX, trackTime, zoomAt, type View } from "./studioMath";
   import { DETAIL_RATE, paintRegion } from "./waveform";
 
@@ -15,6 +14,7 @@
     width = $bindable(0),
     maxPxPerSec,
     onfocus,
+    focusX = $bindable(null),
   }: {
     ed: MixEditor;
     view: View;
@@ -23,19 +23,19 @@
     maxPxPerSec: number;
     /** Zoom to the selected transition. */
     onfocus: () => void;
+    /** Where the selected transition sits (px from the arrangement's left edge, gutter included), for the focus wedge. */
+    focusX?: [number, number] | null;
   } = $props();
 
-  const RULER = 30;
+  const GUTTER = 72;
+  const TIMES = 22;
+  const LABELS = 20;
+  const RULER = TIMES + LABELS;
   const GAP = 4;
   const CHIP = 16;
-  const SPLIT = 32; // between the tracks and the automation lanes (with the knob picker)
-  let height = $state(400);
   const ROW = $derived(ed.rowHeight);
   const rowY = (r: number) => RULER + r * (ROW + GAP);
-  /** The automation lanes (A, B) fill what the tracks leave. */
-  const lanesTop = $derived(RULER + 2 * ROW + GAP + SPLIT);
-  const laneH = $derived(Math.max(64, Math.floor((height - lanesTop - GAP - 6) / 2)));
-  const laneY = (i: number) => lanesTop + i * (laneH + GAP);
+  const height = $derived(RULER + 2 * ROW + GAP + 4);
 
   const data = $derived(ed.data);
   const tl = $derived(data?.timeline);
@@ -90,7 +90,8 @@
       const h = Math.round((ROW - CHIP - 3) * dpr);
       // Inside the selected transition the deck's volume curve darkens it.
       const curve = tr && s.track === ed.sel ? tr.a.volume : tr && s.track === ed.sel + 1 ? tr.b.volume : null;
-      const shade = curve ? (x: number) => 0.25 + 0.75 * valueAt(curve, beatAt(secsAt(x)), 1) : undefined;
+      // The selected transition's tracks are bright (darker where turned down); the rest of the set stays quiet.
+      const shade = curve ? (x: number) => 0.3 + 0.7 * valueAt(curve, beatAt(secsAt(x)), 1) : () => 0.42;
       paintRegion(px, W, w, DETAIL_RATE, trackTime(s, secsAt(xa)), trackTime(s, secsAt(xb)), xa, xb, y0, h, shade);
     }
     ctx.putImageData(image, 0, 0);
@@ -168,13 +169,10 @@
     return seg.track < n ? seg.track : null;
   }
 
-  function insideCurves(e: Event) {
-    return (e.target as HTMLElement)?.closest?.(".curves") != null;
-  }
 
   // Drag empty space to pan; a click selects and moves the play head.
   function down(e: PointerEvent) {
-    if (e.button !== 0 || insideCurves(e) && (e.target as Element).tagName === "circle") return;
+    if (e.button !== 0) return;
     const el = e.currentTarget as HTMLElement;
     const r = el.getBoundingClientRect();
     const x0 = e.clientX;
@@ -195,7 +193,7 @@
       const x = ev.clientX - r.left;
       const y = ev.clientY - r.top;
       const secs = Math.max(0, Math.min(total, toSecs(view, x)));
-      if (y >= RULER && y < lanesTop && !insideCurves(ev)) {
+      if (y >= RULER) {
         const k = transitionAt(secs, y);
         if (k != null) ed.select(k);
       }
@@ -207,7 +205,6 @@
   }
 
   function dbl(e: MouseEvent) {
-    if (insideCurves(e)) return;
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     ed.playFrom(Math.max(0, Math.min(total, toSecs(view, e.clientX - r.left))));
   }
@@ -260,158 +257,148 @@
     shift = null;
   });
 
-  // ---- curves of the selected transition, in place ----
-  let curveDrag = false;
-  function curveChange(deck: "a" | "b", points: MixPoint[], done: boolean) {
-    const lane = ed.lane;
-    const applied = ed.edit((x) => {
-      (deck === "a" ? x.a : x.b)[lane] = points;
-    }, { save: done, record: !curveDrag });
-    curveDrag = done ? false : curveDrag || applied;
-  }
-  // The beat window freezes during a curve drag so the scale stays under the pointer.
-  let win = $state({ x0: -32, x1: 96 });
+  // ---- the selected transition's place, for the focus wedge ----
   $effect(() => {
-    const w = ed.window;
-    if (!curveDrag) win = w;
-  });
-  const curveBox = $derived.by(() => {
-    if (!span || !ed.transition) return null;
-    const left = toX(view, span[0] + win.x0 * ed.beatSecs);
-    const w = (win.x1 - win.x0) * ed.beatSecs * view.pxPerSec;
-    return w > 80 ? { left, w } : null;
+    const sp = tl?.transitions[ed.sel];
+    focusX = sp ? [GUTTER + toX(view, sp[0]) + offset(ed.sel + 1), GUTTER + toX(view, sp[1]) + offset(ed.sel)] : null;
   });
 </script>
 
-<div class="arr" bind:this={root} bind:clientWidth={width} bind:clientHeight={height} onpointerdown={down} ondblclick={dbl} role="application" aria-label={t("planner.studio.arrangement")}>
-  <!-- deck rows and automation lanes backgrounds -->
-  {#each [0, 1] as r (r)}
-    <div class="rowbg" style:top="{rowY(r)}px" style:height="{ROW}px"></div>
-    <div class="lanebg" style:top="{laneY(r)}px" style:height="{laneH}px"></div>
-  {/each}
-  <canvas bind:this={canvas}></canvas>
-
-  <div class="ruler" style:height="{RULER}px">
-    {#each bars as g, i (i)}
-      <span class="bar" class:phrase={g.phrase} style:left="{g.x}px"></span>
-    {/each}
-    {#each ticks as s (s)}
-      <span class="tick" style:left="{toX(view, s)}px">{time(s)}</span>
-    {/each}
+<div class="wrap" style:height="{height}px">
+  <div class="gutter" style:width="{GUTTER}px">
+    <span class="tag a" style:top="{rowY(0)}px" style:height="{ROW}px"><b>A</b></span>
+    <span class="tag b" style:top="{rowY(1)}px" style:height="{ROW}px"><b>B</b></span>
   </div>
-
-  {#if tl && data}
-    {#each bars as g, i (i)}
-      {#if g.phrase}<span class="phraseline" style:left="{g.x}px" style:top="{RULER}px" style:height="{2 * ROW + GAP}px"></span>{/if}
+  <div class="arr" bind:this={root} bind:clientWidth={width} onpointerdown={down} ondblclick={dbl} role="application" aria-label={t("planner.studio.arrangement")}>
+    {#each [0, 1] as r (r)}
+      <div class="rowbg" style:top="{rowY(r)}px" style:height="{ROW}px"></div>
     {/each}
+    <canvas bind:this={canvas}></canvas>
 
-    {#each tl.transitions as [s, e], i (i)}
-      {@const x = toX(view, s) + offset(i + 1)}
-      {@const w = Math.max(2, (e - s) * view.pxPerSec + offset(i) - offset(i + 1))}
-      {#if x < width && x + w > 0}
-        <span
-          class="overlap"
-          class:sel={i === ed.sel}
-          class:edited={data.doc.transitions[i]?.edited}
-          class:warn={data.doc.transitions[i]?.tempoMode === "native"}
-          style:left="{x}px"
-          style:width="{w}px"
-          style:top="{RULER}px"
-          style:height="{2 * ROW + GAP}px"
-        ></span>
-        {#if w > 46}
+    <div class="ruler" style:height="{TIMES}px">
+      {#each bars as g, i (i)}
+        <span class="bar" class:phrase={g.phrase} style:left="{g.x}px"></span>
+      {/each}
+      {#each ticks as s (s)}
+        <span class="tick" style:left="{toX(view, s)}px">{time(s)}</span>
+      {/each}
+    </div>
+
+    {#if tl && data}
+      {#each tl.transitions as [s, e], i (i)}
+        {@const x = toX(view, s) + offset(i + 1)}
+        {@const w = Math.max(2, (e - s) * view.pxPerSec + offset(i) - offset(i + 1))}
+        {@const tr = data.doc.transitions[i]}
+        {#if x < width && x + w > 0}
+          <span
+            class="overlap"
+            class:sel={i === ed.sel}
+            class:warn={tr?.tempoMode === "native"}
+            style:left="{x}px"
+            style:width="{w}px"
+            style:top="{RULER}px"
+            style:height="{2 * ROW + GAP}px"
+          ></span>
           <button
             class="tlabel"
             class:sel={i === ed.sel}
-            style:left="{x + 2}px"
-            style:max-width="{w - 4}px"
+            class:edited={tr?.edited}
+            class:warn={tr?.tempoMode === "native"}
+            style:left="{x + w / 2}px"
+            style:top="{TIMES + 2}px"
             onpointerdown={(ev) => ev.stopPropagation()}
             onclick={() => {
               ed.select(i);
               onfocus();
             }}
+            title={t(`planner.editor.techniques.${tr?.technique ?? "long-blend"}` as Key)}
           >
-            {t(`planner.editor.techniques.${data.doc.transitions[i]?.technique ?? "long-blend"}` as Key)}{data.doc.transitions[i]?.edited ? " ●" : ""}
+            {#if tr?.tempoMode === "native"}⚠ {:else if tr?.edited}● {/if}{t(`planner.studio.short.${tr?.technique ?? "long-blend"}` as Key)}{tr?.technique === "long-blend" ? ` ${tr.bars}` : ""}
           </button>
         {/if}
-      {/if}
-    {/each}
+      {/each}
 
-    {#each visible as s (s.track)}
-      {@const left = toX(view, s.setStart) + offset(s.track)}
-      {@const w = (s.setEnd - s.setStart) * view.pxPerSec}
-      {@const track = data.doc.tracks[s.track]}
-      {@const key = app.trackById.get(track?.id ?? -1)?.key ?? ""}
-      <div
-        class="block"
-        class:a={s.track === ed.sel}
-        class:b={s.track === ed.sel + 1}
-        class:nowave={!ed.wave(track?.id)}
-        style:left="{left}px"
-        style:width="{w}px"
-        style:top="{rowY(rowOf(s.track))}px"
-        style:height="{ROW}px"
-      >
-        <button
-          class="chip"
-          class:fixed={s.track === 0}
-          style:height="{CHIP}px"
-          style:left="{Math.max(0, -left)}px"
-          title={s.track === 0 ? track?.title : t("planner.studio.dragTrack")}
-          onpointerdown={(e) => dragTrack(e, s.track)}
+      {#each visible as s (s.track)}
+        {@const left = toX(view, s.setStart) + offset(s.track)}
+        {@const w = (s.setEnd - s.setStart) * view.pxPerSec}
+        {@const track = data.doc.tracks[s.track]}
+        {@const key = app.trackById.get(track?.id ?? -1)?.key ?? ""}
+        <div
+          class="block"
+          class:a={s.track === ed.sel}
+          class:b={s.track === ed.sel + 1}
+          class:quiet={s.track !== ed.sel && s.track !== ed.sel + 1}
+          class:nowave={!ed.wave(track?.id)}
+          style:left="{left}px"
+          style:width="{w}px"
+          style:top="{rowY(rowOf(s.track))}px"
+          style:height="{ROW}px"
         >
-          <b>{s.track + 1}</b>
-          <span class="title">{track?.title}</span>
-          {#if key}<i class="kdot" style:background={keyColor(key)}></i><span class="meta">{key}</span>{/if}
-          {#if track?.bpm}<span class="meta">{track.bpm.toFixed(1)}</span>{/if}
-        </button>
-      </div>
-    {/each}
-
-    <span class="rowtag a" style:top="{rowY(0) + CHIP + 2}px">A</span>
-    <span class="rowtag b" style:top="{rowY(1) + CHIP + 2}px">B</span>
-
-    <!-- automation: the selected transition's curves, aligned with the tracks -->
-    <div class="split" style:top="{RULER + 2 * ROW + GAP + 4}px">
-      <span>{t("planner.studio.automation")}</span>
-      <div class="seg small lanes" onpointerdown={(e) => e.stopPropagation()} role="radiogroup" tabindex="-1" aria-label={t("planner.studio.automation")}>
-        {#each LANES as l (l.id)}
-          <button role="radio" aria-checked={ed.lane === l.id} class:on={ed.lane === l.id} onclick={() => (ed.lane = l.id)}><i class="dot l-{l.id}"></i>{t(`planner.editor.lanes.${l.id}`)}</button>
-        {/each}
-      </div>
-      <span class="hint">{t("planner.editor.pointsHint")}</span>
-    </div>
-    {#if curveBox && ed.transition}
-      {#each ["a", "b"] as const as deck, i (deck)}
-        <div class="curves" style:left="{curveBox.left + offset(deck === "a" ? ed.sel : ed.sel + 1)}px" style:width="{curveBox.w}px" style:top="{laneY(i)}px" style:height="{laneH}px">
-          <CurveLane
-            t={ed.transition}
-            {deck}
-            lane={ed.lane}
-            x0={win.x0}
-            x1={win.x1}
-            beat={ed.beat}
-            height={laneH}
-            onchange={(p, done) => curveChange(deck, p, done)}
-          />
+          <button
+            class="chip"
+            class:fixed={s.track === 0}
+            style:height="{CHIP}px"
+            style:left="{Math.max(0, -left)}px"
+            title={s.track === 0 ? track?.title : t("planner.studio.dragTrack")}
+            onpointerdown={(e) => dragTrack(e, s.track)}
+          >
+            <b>{s.track + 1}</b>
+            <span class="title">{track?.title}</span>
+            {#if key}<span class="meta">{key}</span>{/if}
+            {#if track?.bpm}<span class="meta">· {track.bpm.toFixed(1)}</span>{/if}
+          </button>
         </div>
       {/each}
-    {:else}
-      <div class="lanehint" style:top="{lanesTop}px" style:height="{2 * laneH + GAP}px">
-        <button class="btn" onpointerdown={(e) => e.stopPropagation()} onclick={onfocus}>{t("planner.studio.zoomToEdit")}</button>
-      </div>
-    {/if}
-    <span class="lanetag a" style:top="{laneY(0) + 4}px">A</span>
-    <span class="lanetag b" style:top="{laneY(1) + 4}px">B</span>
 
-    {@const head = toX(view, ed.position)}
-    {#if head >= 0 && head <= width}
-      <span class="head" style:left="{head}px"><i></i></span>
+      {@const head = toX(view, ed.position)}
+      {#if head >= 0 && head <= width}
+        <span class="head" style:left="{head}px"><i></i></span>
+      {/if}
     {/if}
-  {/if}
+  </div>
 </div>
 
 <style>
+  .wrap {
+    flex: none;
+    display: flex;
+    background: var(--bg);
+  }
+  .gutter {
+    position: relative;
+    flex: none;
+  }
+  .tag {
+    position: absolute;
+    left: 10px;
+    right: 0;
+    display: flex;
+    align-items: center;
+    padding-left: 14px;
+    border-left: 3px solid var(--accent);
+    box-sizing: border-box;
+  }
+  .tag b {
+    font: 700 16px var(--font-readout);
+    color: var(--accent);
+  }
+  .tag.b {
+    border-left-color: var(--hc-f);
+  }
+  .tag.b b {
+    color: var(--hc-f);
+  }
+  .block.quiet .chip {
+    opacity: 0.6;
+  }
+  .tlabel.edited {
+    color: var(--text);
+  }
+  .tlabel.warn {
+    color: var(--warning);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 50%, transparent);
+    background: var(--warning-soft);
+  }
   .arr {
     position: relative;
     flex: 1;
@@ -427,16 +414,6 @@
     cursor: grabbing;
   }
   .rowbg,
-  .lanebg {
-    position: absolute;
-    left: 0;
-    right: 0;
-    background: rgb(255 255 255 / 0.018);
-    pointer-events: none;
-  }
-  .lanebg {
-    background: rgb(255 255 255 / 0.028);
-  }
   canvas {
     position: absolute;
     inset: 0;
@@ -473,12 +450,6 @@
     white-space: nowrap;
     border-left: 1px solid var(--border);
     line-height: 13px;
-  }
-  .phraseline {
-    position: absolute;
-    width: 1px;
-    background: rgb(255 255 255 / 0.05);
-    pointer-events: none;
   }
   .overlap {
     position: absolute;
@@ -563,98 +534,11 @@
     font: 600 11px var(--font-readout);
     color: var(--text-3);
   }
-  .kdot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    flex: none;
-  }
   .block.a .chip b {
     color: var(--accent);
   }
   .block.b .chip b {
     color: var(--hc-f);
-  }
-  .rowtag,
-  .lanetag {
-    position: absolute;
-    left: 6px;
-    padding: 0 5px;
-    border-radius: 4px;
-    font: 700 10px var(--font-ui);
-    background: rgb(0 0 0 / 0.55);
-    pointer-events: none;
-  }
-  .rowtag.a,
-  .lanetag.a {
-    color: var(--accent);
-  }
-  .rowtag.b,
-  .lanetag.b {
-    color: var(--hc-f);
-  }
-  .split {
-    position: absolute;
-    left: 0;
-    right: 0;
-    height: 22px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 10px;
-    font-size: 11px;
-    color: var(--text-3);
-    border-top: 1px solid var(--border);
-    padding-top: 4px;
-    pointer-events: none;
-  }
-  .split .lanes {
-    pointer-events: auto;
-  }
-  .split .lanes > button {
-    height: 20px;
-    padding: 0 8px;
-    font-size: 11px;
-  }
-  .split .lanes .dot {
-    margin-right: 5px;
-  }
-  .split > span:first-child {
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    font-weight: 600;
-    font-size: 10px;
-  }
-  .split .hint {
-    margin-left: auto;
-    font-size: 10.5px;
-  }
-  .dot {
-    display: inline-block;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-  }
-  .l-volume { background: var(--text); }
-  .l-low { background: var(--hc-b); }
-  .l-mid { background: var(--hc-d); }
-  .l-high { background: var(--hc-g); }
-  .l-filter { background: var(--hc-h); }
-  .l-echo { background: var(--hc-e); }
-  .curves {
-    position: absolute;
-    display: flex;
-    cursor: crosshair;
-    border-radius: 8px;
-    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.06);
-  }
-  .lanehint {
-    position: absolute;
-    left: 0;
-    right: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
   }
   .head {
     position: absolute;

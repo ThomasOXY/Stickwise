@@ -212,3 +212,35 @@ export class History {
     return this.future.length > 0;
   }
 }
+
+/**
+ * Make every change of value in a curve a ramp of `bars` bars that ends
+ * where the change lands (0 = a hard cut there), with `shape` linear or
+ * smooth. Points repeating the previous value are dropped first, so a ramp
+ * can be made longer again after it was shortened.
+ */
+export function applyRamp(points: MixPoint[], bars: number, shape: "linear" | "smooth"): MixPoint[] {
+  const pts = points
+    .map((p) => ({ ...p }))
+    .filter((p, i, a) => i === 0 || p.value !== a[i - 1].value);
+  const len = Math.max(0, bars) * 4;
+  const out: MixPoint[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const next = pts[i + 1];
+    if (!next || next.value === p.value) {
+      out.push(p);
+      continue;
+    }
+    if (len === 0) {
+      out.push({ ...p, shape: "hold" });
+      continue;
+    }
+    const start = Math.max(p.beat, next.beat - len);
+    if (start > p.beat + 1e-6) {
+      out.push({ ...p, shape: "hold" });
+      out.push({ beat: start, value: p.value, shape });
+    } else out.push({ ...p, shape });
+  }
+  return out;
+}

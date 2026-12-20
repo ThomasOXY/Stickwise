@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { libApi, mix, type MixLoad, type Waveform } from "./api";
 import type { Style } from "./waveform";
 import { t } from "./i18n.svelte";
-import { History, lengthBeats, type Lane, type MixTransitionDoc } from "./mixMath";
+import { History, applyRamp, lengthBeats, type Lane, type MixTransitionDoc } from "./mixMath";
 import { app } from "./state.svelte";
 
 /** Beats shown (and previewed) before and after a transition. */
@@ -323,6 +323,21 @@ export class MixEditor {
   private syncHistory() {
     this.canUndo = this.history.canUndo;
     this.canRedo = this.history.canRedo;
+  }
+
+  /** Ramp shape for `setRamp`. */
+  rampShape = $state<"linear" | "smooth">("linear");
+
+  /**
+   * Every change on the selected knob, on both decks, becomes a ramp of
+   * `bars` bars ending where it lands (0 = a cut), e.g. a gradual bass swap.
+   */
+  setRamp(bars: number) {
+    const lane = this.lane;
+    this.edit((t) => {
+      t.a[lane] = applyRamp(t.a[lane] ?? [], bars, this.rampShape);
+      t.b[lane] = applyRamp(t.b[lane] ?? [], bars, this.rampShape);
+    });
   }
 
   /** New technique or length: its default curves (start and cue-in stay). */
