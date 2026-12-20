@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Info, Lock, Maximize2, Minus, Pause, Play, Plus, Redo2, Repeat, RotateCcw, Rows3, SkipForward, Undo2, X } from "@lucide/svelte";
+  import { listen } from "@tauri-apps/api/event";
+  import { save } from "@tauri-apps/plugin-dialog";
+  import { onDestroy } from "svelte";
+  import { api, mix, type JobEvent } from "./api";
+  import { ArrowLeft, Download, FolderOpen, ChevronDown, ChevronLeft, ChevronRight, Info, Lock, Maximize2, Minus, Pause, Play, Plus, Redo2, Repeat, RotateCcw, Rows3, SkipForward, Undo2, X } from "@lucide/svelte";
   import TransitionEditor from "./TransitionEditor.svelte";
   import { keyColor, time } from "./format";
   import { t } from "./i18n.svelte";
@@ -146,6 +150,45 @@
   let focusBottom = $state<[number, number] | null>(null);
   let stageW = $state(1000);
 
+  // ---- export ----
+  let exportOpen = $state(false);
+  let exportFormat = $state<"wav" | "m4a">((localStorage.getItem("mix-export-format") as "wav" | "m4a") || "wav");
+  let exportRange = $state<"set" | "transition" | "visible">("set");
+  let job = $state<JobEvent | null>(null);
+  let jobId: number | null = null;
+  const offJob = listen<JobEvent>("job", (e) => {
+    if (e.payload.id === jobId) job = e.payload;
+  });
+  onDestroy(() => offJob.then((f) => f()));
+
+  function rangeFor(kind: typeof exportRange): [number, number] | null {
+    if (kind === "transition" && ed.span) {
+      const pad = 32 * ed.beatSecs;
+      return [Math.max(0, ed.span[0] - pad), Math.min(total, ed.span[1] + pad)];
+    }
+    if (kind === "visible") return [Math.max(0, view.start), Math.min(total, toSecs(view, width))];
+    return null;
+  }
+
+  async function startExport() {
+    if (ed.setId == null) return;
+    localStorage.setItem("mix-export-format", exportFormat);
+    const name = (app.currentPlaylist?.name || "mix").replace(/[\\/:*?"<>|]+/g, "-");
+    const path = await save({
+      title: t("planner.studio.export"),
+      defaultPath: `${name}.${exportFormat}`,
+      filters: [{ name: exportFormat.toUpperCase(), extensions: [exportFormat] }],
+    });
+    if (!path) return;
+    exportOpen = false;
+    try {
+      job = null;
+      jobId = await mix.export(ed.setId, path, exportFormat, rangeFor(exportRange));
+    } catch (e) {
+      app.error = String(e);
+    }
+  }
+
   // ---- overview strip ----
   let ovW = $state(1000);
   const ov = (secs: number) => (secs / Math.max(1, total)) * ovW;
@@ -227,6 +270,42 @@
         <button class="btn icon ghost" class:on={!collapsed} onclick={toggleSet} title={t("planner.studio.collapse")} aria-label={t("planner.studio.collapse")}><Rows3 size={15} /></button>
         {#if !collapsed}
           <input class="height" type="range" min="40" max="160" step="4" value={ed.rowHeight} oninput={(e) => ed.setRowHeight(Number((e.target as HTMLInputElement).value))} title="{t('planner.studio.height')} (⌥ + / −)" aria-label={t("planner.studio.height")} />
+        {/if}
+        <div class="exp">
+          <button class="btn icon ghost" class:on={exportOpen} onclick={() => (exportOpen = !exportOpen)} title={t("planner.studio.export")} aria-label={t("planner.studio.export")}><Download size={15} /></button>
+          {#if exportOpen}
+            <div class="pop" role="dialog" aria-label={t("planner.studio.export")}>
+              <b>{t("planner.studio.export")}</b>
+              <span class="plabel">{t("planner.studio.format")}</span>
+              <div class="seg small">
+                <button class:on={exportFormat === "wav"} onclick={() => (exportFormat = "wav")}>WAV · 24 bit</button>
+                <button class:on={exportFormat === "m4a"} onclick={() => (exportFormat = "m4a")}>M4A · AAC 256</button>
+              </div>
+              <span class="plabel">{t("planner.studio.range")}</span>
+              <div class="seg small col">
+                <button class:on={exportRange === "set"} onclick={() => (exportRange = "set")}>{t("planner.studio.rangeSet", { time: time(total) })}</button>
+                <button class:on={exportRange === "transition"} onclick={() => (exportRange = "transition")} disabled={!ed.span}>{t("planner.studio.rangeTransition")}</button>
+                <button class:on={exportRange === "visible"} onclick={() => (exportRange = "visible")} disabled={collapsed}>{t("planner.studio.rangeVisible")}</button>
+              </div>
+              <p class="pnote">{t("planner.studio.exportNote")}</p>
+              <button class="btn primary" onclick={startExport}><Download size={13} /> {t("planner.studio.exportGo")}</button>
+            </div>
+          {/if}
+        </div>
+        {#if job}
+          <span class="jobchip" class:err={job.state === "error"} title={job.message || job.dest}>
+            {#if job.state === "running"}
+              <span class="readout">{Math.round((job.fraction ?? 0) * 100)} %</span>
+              <button class="x" onclick={() => jobId != null && api.cancelJob(jobId)} aria-label={t("common.stop")}><X size={12} /></button>
+            {:else if job.state === "done"}
+              {t("planner.studio.exportDone")}
+              <button class="x" onclick={() => job && api.reveal(job.dest)} title={t("planner.studio.reveal")} aria-label={t("planner.studio.reveal")}><FolderOpen size={12} /></button>
+              <button class="x" onclick={() => (job = null)} aria-label={t("planner.close")}><X size={12} /></button>
+            {:else}
+              {job.state === "cancelled" ? t("planner.studio.exportStopped") : t("planner.studio.exportError")}
+              <button class="x" onclick={() => (job = null)} aria-label={t("planner.close")}><X size={12} /></button>
+            {/if}
+          </span>
         {/if}
         <span class="info" title={stickText}><Info size={15} /></span>
         <button class="btn icon ghost" onclick={onclose} aria-label={t("planner.close")} title={t("planner.close")}><X size={15} /></button>
@@ -416,6 +495,68 @@
   .height {
     width: 64px;
     accent-color: var(--accent);
+  }
+  .exp {
+    position: relative;
+  }
+  .pop {
+    position: fixed;
+    top: 48px;
+    right: 60px;
+    z-index: 30;
+    width: 280px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px;
+    border-radius: 12px;
+    background: var(--surface-2);
+    box-shadow: var(--shadow-pop), inset 0 0 0 1px var(--border);
+  }
+  .pop b {
+    font-size: 13px;
+  }
+  .plabel {
+    font-size: 11px;
+    color: var(--text-3);
+    margin-top: 4px;
+  }
+  .seg.col {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .seg.col > button {
+    text-align: left;
+  }
+  .pnote {
+    margin: 2px 0 4px;
+    font-size: 11px;
+    color: var(--text-3);
+    line-height: 1.4;
+  }
+  .jobchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 6px 0 10px;
+    border-radius: 13px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .jobchip.err {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .jobchip .x {
+    display: inline-flex;
+    border: 0;
+    background: none;
+    color: inherit;
+    padding: 2px;
+    cursor: pointer;
   }
   .info {
     display: flex;

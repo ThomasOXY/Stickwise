@@ -410,7 +410,8 @@ fn to_m4a(wav: &Path, out: &Path, cancel: &std::sync::atomic::AtomicBool) -> Res
     use std::process::{Command, Stdio};
     use std::sync::atomic::Ordering;
     let mut child = Command::new("/usr/bin/afconvert")
-        .args(["-f", "m4af", "-d", "aac@44100", "-b", "256000"])
+        // -s 0: constant bit rate, really 256 kb/s (the default strategy goes far lower).
+        .args(["-f", "m4af", "-d", "aac@44100", "-b", "256000", "-s", "0"])
         .arg(wav)
         .arg(out)
         .stdin(Stdio::null())

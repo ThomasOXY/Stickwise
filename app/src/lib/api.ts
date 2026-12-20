@@ -550,4 +550,7 @@ export const mix = {
   curvesFor: (technique: string, bars: number, keyBeat: number | null) =>
     invoke<[DeckCurves, DeckCurves]>("mix_curves_for", { technique, bars, keyBeat }),
   loop: (start: number | null, end: number | null) => invoke<void>("mix_loop", { start, end }),
+  /** Starts the export job; returns its id (progress comes as `job` events). */
+  export: (setId: number, path: string, format: "wav" | "m4a", range: [number, number] | null) =>
+    invoke<number>("mix_export", { setId, path, format, range }),
 };

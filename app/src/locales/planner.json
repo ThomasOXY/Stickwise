@@ -246,7 +246,19 @@
         "double-drop": "Double drop",
         "echo-out": "Echo out"
       },
-      "playSet": "Přehrát set"
+      "playSet": "Přehrát set",
+      "export": "Export mixu",
+      "format": "Formát",
+      "range": "Rozsah",
+      "rangeSet": "Celý set ({time})",
+      "rangeTransition": "Vybraný přechod (±8 taktů)",
+      "rangeVisible": "Viditelná část",
+      "exportNote": "Zvuk přesně jako v náhledu. Vedle souboru se uloží tracklist (.txt) a CUE (.cue).",
+      "exportGo": "Exportovat…",
+      "exportDone": "Mix uložen",
+      "reveal": "Ukázat ve Finderu",
+      "exportStopped": "Export zastaven",
+      "exportError": "Export se nepovedl"
     }
   },
   "en": {
@@ -485,7 +497,19 @@
         "double-drop": "Double drop",
         "echo-out": "Echo out"
       },
-      "playSet": "Play set"
+      "playSet": "Play set",
+      "export": "Export mix",
+      "format": "Format",
+      "range": "Range",
+      "rangeSet": "Whole set ({time})",
+      "rangeTransition": "Selected transition (±8 bars)",
+      "rangeVisible": "Visible part",
+      "exportNote": "Sounds exactly like the preview. A tracklist (.txt) and a CUE sheet (.cue) are saved next to the file.",
+      "exportGo": "Export…",
+      "exportDone": "Mix saved",
+      "reveal": "Show in Finder",
+      "exportStopped": "Export stopped",
+      "exportError": "Export failed"
     }
   },
   "de": {
@@ -724,7 +748,19 @@
         "double-drop": "Double Drop",
         "echo-out": "Echo Out"
       },
-      "playSet": "Set abspielen"
+      "playSet": "Set abspielen",
+      "export": "Mix exportieren",
+      "format": "Format",
+      "range": "Bereich",
+      "rangeSet": "Ganzes Set ({time})",
+      "rangeTransition": "Gewählter Übergang (±8 Takte)",
+      "rangeVisible": "Sichtbarer Teil",
+      "exportNote": "Klingt genau wie die Vorschau. Daneben werden eine Trackliste (.txt) und ein CUE-Sheet (.cue) gespeichert.",
+      "exportGo": "Exportieren…",
+      "exportDone": "Mix gespeichert",
+      "reveal": "Im Finder zeigen",
+      "exportStopped": "Export abgebrochen",
+      "exportError": "Export fehlgeschlagen"
     }
   }
 }
