@@ -507,6 +507,8 @@ struct Option_ {
     a: Vec<Mark>,
     b: Vec<Mark>,
     tips: Vec<String>,
+    /// Blend length.
+    bars: u32,
     /// Preference: lower is chosen first.
     score: f64,
 }
@@ -532,14 +534,18 @@ fn options(
         .min(a.mix_out_ms.saturating_sub(8 * ab));
     let mut out = Vec::new();
 
-    // Classic outro → intro.
+    // Classic outro → intro, as long as what is left of A allows: A must
+    // still play when the bass is swapped and the blend ends.
+    let left = ((a.duration * 1000.0) as u32).saturating_sub(a.mix_out_ms) / ab.max(1);
+    let long = blend.min(left / 4 * 4).max(4);
     out.push(Option_ {
         technique: Technique::LongBlend,
         start_at: a.mix_out_ms,
         cue_in: b.mix_in_ms,
         a: vec![mark(a.mix_out_ms, next("Mix out →"))],
         b: vec![mark(b.mix_in_ms, "Mix in")],
-        tips: vec![i18n::t!("analysis.tip.longBlend", blend = blend, half = blend / 2)],
+        tips: vec![i18n::t!("analysis.tip.longBlend", blend = long, half = long / 2)],
+        bars: long,
         score: match level {
             Level::Beginner => 0.0,
             Level::Advanced => 0.45,
@@ -573,6 +579,7 @@ fn options(
                     i18n::t!("analysis.tip.breakdownStart"),
                     i18n::t!("analysis.tip.breakdownWeave"),
                 ],
+                bars: blend,
                 score: 0.3,
             });
         }
@@ -604,6 +611,7 @@ fn options(
                         i18n::t!("analysis.tip.swapBuild"),
                         i18n::t!("analysis.tip.swapDrop"),
                     ],
+                    bars: blend,
                     score: if b.energy >= a.energy - 0.5 { 0.2 } else { 0.5 },
                 });
             }
@@ -621,6 +629,7 @@ fn options(
                         i18n::t!("analysis.tip.doubleStart"),
                         i18n::t!("analysis.tip.doubleDrop"),
                     ],
+                    bars: blend,
                     score: 0.15,
                 });
             }
@@ -650,6 +659,7 @@ fn options(
             i18n::t!("analysis.tip.echoOut"),
             i18n::t!("analysis.tip.echoIn"),
         ],
+        bars: blend,
         score: if good_keys && tempo_ok { 1.0 } else { 0.05 },
     });
     out
@@ -725,7 +735,7 @@ fn transition(
         key_ok,
         pitch_percent: p,
         tempo_ok,
-        bars: blend_bars(level),
+        bars: o.bars,
         start_at_ms: o.start_at,
         cue_in_ms: o.cue_in,
         energy_step: step,
@@ -799,6 +809,24 @@ mod tests {
             mix_out_ms: 240_000,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn long_blend_fits_in_what_is_left_of_a() {
+        // A's outro starts 7 bars before its end: a 16-bar blend would run
+        // past it and lose the bass before the swap.
+        let bar = 240_000.0 / 128.0;
+        let mut a = t(1, 128.0, "8A", 6.0);
+        a.mix_out_ms = (300_000.0 - 7.0 * bar) as u32;
+        let b = t(2, 128.0, "8A", 6.0);
+        let params = Params { minutes: 0.0, level: Level::Beginner, curve: Curve::PeakTime };
+        let p = plan_in_order(&[a.clone(), b.clone()], &params);
+        assert_eq!(p.transitions[0].technique, Technique::LongBlend);
+        assert_eq!(p.transitions[0].bars, 4);
+        // With room, the level's length.
+        a.mix_out_ms = 240_000;
+        let p = plan_in_order(&[a, b], &params);
+        assert_eq!(p.transitions[0].bars, 32);
     }
 
     #[test]

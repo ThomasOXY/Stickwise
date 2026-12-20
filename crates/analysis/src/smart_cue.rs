@@ -365,13 +365,23 @@ pub fn analyze(input: &Input) -> Vec<Suggestion> {
     }
 
     // Mix out: where the outro starts, otherwise 32 bars before the music
-    // ends on the phrase grid; never before the last drop has had a phrase.
+    // ends on the phrase grid — but never inside the last drop. When the
+    // music calms down after it (a fifth below the drop for a phrase), mix
+    // out there; when the drop runs to the end (short edits), 16 bars
+    // before the end, so the drop plays out and a blend ends with the track.
     let last_drop = out
         .iter()
         .filter(|s| s.kind == Kind::Drop)
         .map(|s| s.bar - 1)
         .max()
         .unwrap_or(0);
+    let drop_level = mean(&total, last_drop, last_drop + PHRASE);
+    let calm = out
+        .iter()
+        .map(|s| s.bar - 1)
+        .filter(|&b| b >= last_drop + PHRASE && b + PHRASE <= end_bar)
+        .filter(|&b| out.iter().any(|s| s.bar - 1 == b && matches!(s.kind, Kind::Down | Kind::Break)))
+        .find(|&b| mean(&total, b, b + PHRASE) < 0.8 * drop_level);
     let mix_out = match out.iter().find(|s| s.kind == Kind::Outro) {
         Some(o) => Some(o.bar - 1),
         None if end_bar > 24 => {
@@ -381,6 +391,18 @@ pub fn analyze(input: &Input) -> Vec<Suggestion> {
                 .min(end_bar - PHRASE);
             while m > 0 && !on_phrase(m) {
                 m -= 1;
+            }
+            if last_drop > 0 {
+                match calm {
+                    Some(c) if m < c => m = c,
+                    Some(_) => {}
+                    None => {
+                        m = end_bar.saturating_sub(16).max(last_drop + PHRASE);
+                        while m > last_drop + PHRASE && !on_phrase(m) {
+                            m -= 1;
+                        }
+                    }
+                }
             }
             Some(m)
         }
@@ -683,6 +705,51 @@ mod tests {
         assert!(kinds.contains(&(Kind::Outro, 97)), "{kinds:?}");
         let plan = hot_cue_plan(&s);
         assert!(plan.len() <= 8);
+    }
+
+    /// 128 BPM, sections given as (bars, low, mid, high).
+    fn track_levels(sections: &[(usize, f32, f32, f32)]) -> (Vec<(u32, u16)>, Vec<Bands>) {
+        let beat_ms = 60000.0 / 128.0;
+        let total_bars: usize = sections.iter().map(|s| s.0).sum();
+        let beats = (0..total_bars * 4).map(|i| ((i as f32 * beat_ms) as u32, (i % 4 + 1) as u16)).collect();
+        let mut cols = Vec::new();
+        for &(n, low, mid, high) in sections {
+            let len = (n as f32 * 4.0 * beat_ms / 1000.0 * 150.0) as usize;
+            cols.extend(std::iter::repeat_n(Bands { low, mid, high }, len));
+        }
+        (beats, cols)
+    }
+
+    #[test]
+    fn mix_out_waits_for_the_last_drop_to_end() {
+        // A short edit: intro, groove, break, the main drop (bars 41–68),
+        // then a calmer last part with the bass still on — no outro.
+        let (beats, cols) = track_levels(&[
+            (16, 15.0, 90.0, 60.0),
+            (16, 200.0, 90.0, 60.0),
+            (8, 15.0, 90.0, 60.0),
+            (28, 200.0, 150.0, 130.0),
+            (16, 160.0, 45.0, 25.0),
+        ]);
+        let s = analyze(&Input { beats: &beats, columns: &cols, rate: 150.0, bpm: 128.0 });
+        let kinds: Vec<(Kind, usize)> = s.iter().map(|x| (x.kind, x.bar)).collect();
+        assert!(kinds.contains(&(Kind::Drop, 41)), "{kinds:?}");
+        let out = s.iter().find(|x| x.kind == Kind::MixOut).expect("mix out").bar;
+        assert_eq!(out, 69, "mix out where the drop ends, not inside it: {kinds:?}");
+    }
+
+    #[test]
+    fn mix_out_lets_a_drop_that_runs_to_the_end_play_out() {
+        // The main drop (bar 41) goes on to the end of the edit at bar 80.
+        let (beats, cols) = track_levels(&[
+            (16, 15.0, 90.0, 60.0),
+            (16, 200.0, 90.0, 60.0),
+            (8, 15.0, 90.0, 60.0),
+            (40, 200.0, 150.0, 130.0),
+        ]);
+        let s = analyze(&Input { beats: &beats, columns: &cols, rate: 150.0, bpm: 128.0 });
+        let out = s.iter().find(|x| x.kind == Kind::MixOut).expect("mix out").bar;
+        assert_eq!(out, 65, "16 bars before the end: {s:?}");
     }
 
     #[test]
