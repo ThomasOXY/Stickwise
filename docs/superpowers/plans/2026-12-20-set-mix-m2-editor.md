@@ -220,3 +220,15 @@ Layout = prototype variant A: strip + zoom on top; left the header (`Transition 
 
 - All tests pass; the editor works end to end on a real set as in Task 13.
 - No item from "Follow-ups for the M2 plan" in the M0/M1 plan is left open except the documented test seam for `build()` with a missing file.
+
+---
+
+## Status (2026-12-20)
+
+Tasks 1–12 done; branch review fixed (4 high, 6 medium, several low). Automated: `cargo test --workspace --release` and `npm test` / `npm run check` / `npm run build` pass. Task 13 manual check in the app: pending with the user.
+
+Open from the review (low, for M3/M4 planning):
+- The editor's beat and the loop/preview pads use the set tempo of the track (`setBpm[sel]`), not the grid tempo at the transition; on dynamic grids the play head can sit slightly off the grid. Validation's stretch warning and the 8-BPM rule still use tagged BPM while the timeline uses the grid.
+- A loop jump re-opens the playing deck in line on the pump thread (1.25 s of ring); a slow disk could drop out at each jump.
+- Undo pressed in the middle of a drag is overwritten by the drag's next move.
+- One early A point switches every lane from B's held values to A's curves at that point (by design for now).
