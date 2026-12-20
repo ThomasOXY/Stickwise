@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use analysis::set_planner::{Curve, Level, Params, Transition, plan_in_order};
-use mix_engine::doc::{Issue, MixDoc, MixTrack, MixTransition, TempoMode, validate};
+use mix_engine::doc::{DeckCurves, Issue, MixDoc, MixTrack, MixTransition, TempoMode, validate};
 use mix_engine::player::{Player, PlayerEvent};
 use mix_engine::technique::{from_plan, tempo_mode};
 use mix_engine::timeline::{Timeline, beat_map};
@@ -49,6 +49,8 @@ pub struct TimelineDto {
     pub segments: Vec<SegmentDto>,
     pub transitions: Vec<(f64, f64)>,
     pub total: f64,
+    /// The set tempo while each track plays.
+    pub set_bpm: Vec<f64>,
 }
 
 #[derive(Serialize)]
@@ -119,16 +121,43 @@ fn timeline_dto(doc: &MixDoc) -> TimelineDto {
             .collect(),
         transitions: tl.transitions.clone(),
         total: tl.total,
+        set_bpm: tl.set_bpm.clone(),
     }
 }
 
-fn lufs_key(t: &library::Track) -> String {
+/// Put one edited transition into the set and check the result (a start
+/// inside the previous transition is moved after it).
+pub fn apply_edit(doc: &MixDoc, index: usize, t: MixTransition) -> (MixDoc, Vec<Issue>) {
+    let mut doc = doc.clone();
+    if let Some(slot) = doc.transitions.get_mut(index) {
+        *slot = t;
+    }
+    let issues = validate(&mut doc);
+    (doc, issues)
+}
+
+/// Meta key for something measured from a track's file (`lufs`, `dur`), per file version.
+fn file_key(what: &str, t: &library::Track) -> String {
     let mtime = std::fs::metadata(&t.path)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_secs());
-    format!("lufs:{}:{mtime}", t.id)
+    format!("{what}:{}:{mtime}", t.id)
+}
+
+fn lufs_key(t: &library::Track) -> String {
+    file_key("lufs", t)
+}
+
+/// The exact length measured with the loudness, else the library's (whole seconds).
+fn exact_duration(app: &AppHandle, t: &library::Track) -> f64 {
+    lib(app, |l| l.meta(&file_key("dur", t)))
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|d| *d > 0.0)
+        .unwrap_or(if t.duration > 0.0 { t.duration } else { probe_duration(&t.path) })
 }
 
 /// Beats of a track: the DJ's grid, else the analysis.
@@ -195,7 +224,7 @@ fn build(app: &AppHandle, set_id: i64, params: Params, regenerate: bool) -> CmdR
             path: t.path.clone(),
             bpm: t.bpm,
             beats: track_beats(app, t),
-            duration: if t.duration > 0.0 { t.duration } else { probe_duration(&t.path) },
+            duration: exact_duration(app, t),
             gain_db,
             start_beat: 0.0,
         })
@@ -229,7 +258,10 @@ fn probe_duration(path: &str) -> f64 {
 fn measure_levels(app: AppHandle, set_id: i64, tracks: Vec<library::Track>) {
     let todo: Vec<_> = tracks
         .into_iter()
-        .filter(|t| lib(&app, |l| l.meta(&lufs_key(t))).ok().flatten().is_none())
+        .filter(|t| {
+            let have = |k: String| lib(&app, |l| l.meta(&k)).ok().flatten().is_some();
+            !have(lufs_key(t)) || !have(file_key("dur", t))
+        })
         .collect();
     if todo.is_empty() {
         return;
@@ -244,14 +276,17 @@ fn measure_levels(app: AppHandle, set_id: i64, tracks: Vec<library::Track>) {
     std::thread::spawn(move || {
         let mut measured = false;
         for t in &todo {
-            let value = match mix_engine::loudness::integrated_lufs(Path::new(&t.path)) {
-                Ok(lufs) => {
+            let (lufs, dur) = match mix_engine::loudness::measure(Path::new(&t.path)) {
+                Ok((lufs, secs)) => {
                     measured = true;
-                    format!("{lufs:.2}")
+                    (format!("{lufs:.2}"), format!("{secs:.4}"))
                 }
-                Err(_) => "err".to_string(),
+                Err(_) => ("err".to_string(), "0".to_string()),
             };
-            let _ = lib(&app, |l| l.set_meta(&lufs_key(t), &value));
+            let _ = lib(&app, |l| {
+                l.set_meta(&lufs_key(t), &lufs)?;
+                l.set_meta(&file_key("dur", t), &dur)
+            });
         }
         if let Ok(mut busy) = MEASURING.lock() {
             busy.retain(|&id| id != set_id);
@@ -293,17 +328,57 @@ pub async fn mix_load(
     blocking(move || {
         let p = params(level.as_deref(), curve.as_deref());
         let (doc, issues, missing) = build(&app, set_id, p, regenerate.unwrap_or(false))?;
-        let state = app.state::<MixState>();
-        if let Some(p) = state.0.lock().map_err(crate::commands::err)?.as_mut()
-            && p.set_id == set_id
-            && p.doc != doc
-        {
-            p.player.update_doc(doc.clone());
-            p.doc = doc.clone();
-        }
+        refresh_player(&app, set_id, &doc)?;
         Ok(MixLoadDto { timeline: timeline_dto(&doc), doc, issues, missing })
     })
     .await
+}
+
+/// Give the running player of a set its new doc (when it changed).
+fn refresh_player(app: &AppHandle, set_id: i64, doc: &MixDoc) -> CmdResult<()> {
+    let state = app.state::<MixState>();
+    if let Some(p) = state.0.lock().map_err(crate::commands::err)?.as_mut()
+        && p.set_id == set_id
+        && p.doc != *doc
+    {
+        p.player.update_doc(doc.clone());
+        p.doc = doc.clone();
+    }
+    Ok(())
+}
+
+/// Store the DJ's version of transition `index` (from track `index` to
+/// `index + 1` of the mix) and return the set as it now plays.
+#[tauri::command]
+pub async fn mix_save_transition(app: AppHandle, set_id: i64, index: usize, transition: MixTransition) -> CmdResult<MixLoadDto> {
+    blocking(move || {
+        let (doc, _, _) = build(&app, set_id, params(None, None), false)?;
+        let (Some(a), Some(b)) = (doc.tracks.get(index), doc.tracks.get(index + 1)) else {
+            return Err(i18n::t!("app.mix.badIndex"));
+        };
+        let body = serde_json::to_string(&transition).map_err(crate::commands::err)?;
+        lib(&app, |l| l.save_set_transition(set_id, a.id, b.id, &body, transition.edited))?;
+        let (doc, issues, missing) = build(&app, set_id, params(None, None), false)?;
+        refresh_player(&app, set_id, &doc)?;
+        Ok(MixLoadDto { timeline: timeline_dto(&doc), doc, issues, missing })
+    })
+    .await
+}
+
+/// A technique's default curves (A, B) for a length and key beat.
+#[tauri::command]
+pub fn mix_curves_for(technique: String, bars: u32, key_beat: Option<f64>) -> (DeckCurves, DeckCurves) {
+    let t = mix_engine::technique::technique_from_id(&technique).unwrap_or(analysis::set_planner::Technique::LongBlend);
+    mix_engine::technique::curves_for(t, bars, key_beat)
+}
+
+/// Loop a region of the playing set (seconds), or stop looping.
+#[tauri::command]
+pub async fn mix_loop(app: AppHandle, start: Option<f64>, end: Option<f64>) -> CmdResult<()> {
+    if let Some(p) = app.state::<MixState>().0.lock().map_err(crate::commands::err)?.as_ref() {
+        p.player.set_loop(start.zip(end));
+    }
+    Ok(())
 }
 
 fn emitter(app: AppHandle) -> impl Fn(PlayerEvent) + Send + 'static {
@@ -451,6 +526,19 @@ mod tests {
         let a = assemble(tracks, &p, &stored, false);
         assert_eq!(a.doc.transitions[1].tempo_mode, TempoMode::Native);
         assert_eq!(a.new.len(), 2);
+    }
+
+    #[test]
+    fn an_edit_starting_inside_the_previous_transition_is_moved() {
+        let stored = |_: i64, _: i64| None;
+        let p = [planned(Technique::LongBlend), planned(Technique::LongBlend)];
+        let a = assemble(vec![track(1, 124.0), track(2, 124.0), track(3, 124.0)], &p, &stored, false);
+        let mut t = a.doc.transitions[1].clone();
+        t.start_at_beat = 2.0; // inside the 64-beat blend that brings track 2 in
+        t.edited = true;
+        let (doc, issues) = apply_edit(&a.doc, 1, t);
+        assert!(issues.iter().any(|i| matches!(i, Issue::Overlap { transition: 1, .. })));
+        assert!(doc.transitions[1].start_at_beat >= doc.transitions[0].cue_in_beat + doc.transitions[0].length_beats());
     }
 
     #[test]

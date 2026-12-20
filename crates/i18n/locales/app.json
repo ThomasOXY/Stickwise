@@ -192,7 +192,8 @@
       "mirrorFailed": "Zrcadlení s {name} se nepovedlo: {error}"
     },
     "mix": {
-      "noSet": "Set nebyl nalezen."
+      "noSet": "Set nebyl nalezen.",
+      "badIndex": "Přechod v setu neexistuje (set se mezitím změnil)."
     }
   },
   "en": {
@@ -374,7 +375,8 @@
       "mirrorFailed": "Mirroring with {name} failed: {error}"
     },
     "mix": {
-      "noSet": "Set not found."
+      "noSet": "Set not found.",
+      "badIndex": "That transition is not in the set (the set has changed)."
     }
   },
   "de": {
@@ -556,7 +558,8 @@
       "mirrorFailed": "Spiegeln mit {name} fehlgeschlagen: {error}"
     },
     "mix": {
-      "noSet": "Set nicht gefunden."
+      "noSet": "Set nicht gefunden.",
+      "badIndex": "Diesen Übergang gibt es im Set nicht (das Set hat sich geändert)."
     }
   }
 }
