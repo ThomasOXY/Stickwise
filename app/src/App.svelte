@@ -101,12 +101,16 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="window">
-  <Rail />
-  <Sidebar />
+<div class="window" class:studio={app.studio}>
+  {#if !app.studio}
+    <Rail />
+    <Sidebar />
+  {/if}
   <main>
     {#if app.data}
-      {#if app.isLibrary}<LibraryHeader />{:else}<StickHeader />{/if}
+      {#if !app.studio}
+        {#if app.isLibrary}<LibraryHeader />{:else}<StickHeader />{/if}
+      {/if}
       <div class="content">
         {#if app.view === "health"}
           <HealthReport />
@@ -128,7 +132,8 @@
       <EmptyState />
     {/if}
     <!-- Outside the source views: switching library / stick does not stop playback. -->
-    {#if app.data || app.deck}<Deck bind:this={deck} />{/if}
+    <!-- Hidden, not removed, in the studio: the deck keeps its state. -->
+    {#if app.data || app.deck}<div class="deckwrap" class:gone={app.studio}><Deck bind:this={deck} /></div>{/if}
   </main>
 </div>
 
@@ -215,5 +220,11 @@
     border-color: rgb(89 201 138 / 0.45);
     background: #17251d;
     color: #bfe8cf;
+  }
+  .deckwrap {
+    display: contents;
+  }
+  .deckwrap.gone {
+    display: none;
   }
 </style>

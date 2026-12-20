@@ -108,6 +108,8 @@ class AppState {
   palette = $state<PaletteColor[]>([]);
   quantize = $state(localStorage.getItem("quantize") !== "off");
   writeOpen = $state(false);
+  /** The Set Mix studio is open: full screen, without the app's menus and deck. */
+  studio = $state(false);
   /** Smart Cue suggestions for the selected track, shown on the waveform. */
   smart = $state<SmartCue[] | null>(null);
   smartOpen = $state(false);
