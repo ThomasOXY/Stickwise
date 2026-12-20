@@ -1269,7 +1269,7 @@ fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_planner::Pla
         id: t.id,
         bpm: t.bpm,
         camelot: analysis::set_planner::camelot(&t.key),
-        energy,
+        energy: analysis::set_planner::pick_energy(t.energy_tag, energy),
         duration: t.duration,
         mix_out_ms: mix_out
             .max(mix_in + 30_000)

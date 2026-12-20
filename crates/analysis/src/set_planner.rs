@@ -719,6 +719,12 @@ fn transition(
 
 /// Energy 1..=10 from the 3-band waveform between mix-in and mix-out:
 /// overall level, how much low end, how busy the top is, and tempo.
+/// The energy the planner uses: the DJ's tagged one (Mixed In Key, 1..=10)
+/// when the track has it, else the one computed from the waveform.
+pub fn pick_energy(tagged: u8, computed: f64) -> f64 {
+    if (1..=10).contains(&tagged) { tagged as f64 } else { computed }
+}
+
 pub fn energy(columns: &[Bands], rate: f32, from_ms: u32, to_ms: u32, bpm: f64) -> f64 {
     let col = |ms: u32| ((ms as f32 / 1000.0) * rate) as usize;
     let (a, b) = (
@@ -744,6 +750,13 @@ pub fn energy(columns: &[Bands], rate: f32, from_ms: u32, to_ms: u32, bpm: f64) 
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn pick_energy_prefers_tag() {
+        assert_eq!(pick_energy(7, 4.2), 7.0);
+        assert_eq!(pick_energy(0, 4.2), 4.2);
+        assert_eq!(pick_energy(12, 4.2), 4.2);
+    }
     use super::*;
 
     fn t(id: i64, bpm: f64, key: &str, energy: f64) -> PlanTrack {
