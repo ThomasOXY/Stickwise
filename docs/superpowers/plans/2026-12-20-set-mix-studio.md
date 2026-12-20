@@ -57,3 +57,9 @@ Behaviour: ruler (time + bar ticks of the set tempo) 22 px; rows A/B 96 px each;
 ### Task 7: Wire in, clean up
 **Files:** `app/src/lib/SetPlanner.svelte` (Mix → `enterStudio()` + `MixStudio`; Plan/✕ → `exitStudio()`), delete `MixEditorView.svelte`, `MixInspector.svelte`, `TransitionWaves.svelte`, `LaneMinis.svelte`; i18n keys under `planner.studio.*` (cs/en/de).
 - [ ] All checks pass; manual run in the app (navigate, zoom, select, edit points, drag a track, play, loop, exit restores the window). Commit `feat(planner): Mix opens the studio`.
+
+---
+
+## Status (2026-12-20)
+
+Tasks 1–7 done (StudioBar folded into `MixStudio.svelte`). `npm test` (14), `npm run check`, `npm run build`, `cargo test -p rbx-app mix_cmds` pass. Manual check in the app: pending with the user.
