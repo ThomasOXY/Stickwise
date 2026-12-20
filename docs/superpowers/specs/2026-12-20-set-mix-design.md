@@ -157,6 +157,13 @@ Rozšíření dnešního `SetPlanner.svelte` (ne nová samostatná appka). Dneš
 
 - **Celý set:** vodorovná osa, skladby střídavě na dvou řádcích (A/B), překryvy viditelně, zoom, kliknutí = přehrát odtud, playhead, energetická křivka (cíl vs. skutečnost z dnešního planneru).
 - **Editor přechodu:** obě waveformy srovnané na grid, výběr techniky, délka v taktech, tažení začátku (snap na takt, s Shiftem na frázi 16/32 taktů), lane pro každou křivku obou decků, body přidat/posunout/smazat (snap na dobu), „podle techniky“, přehrát přechod (8 taktů před až 8 po), opakované přehrávání přechodu dokola (pro doladění).
+- **Rozhodnutí o vzhledu (2026-12-20, klikací prototyp, větev `prototype/set-mix-editor`): varianta A „DAW timeline“.**
+  - Nahoře pás celého setu (skladby střídavě na dvou řádcích, přechody zvýrazněné, vybraný orámovaný, upravený s tečkou, přechod nad 8 BPM žlutě), pod ním **zoom**. Klik do pásu = výběr přechodu a pozice.
+  - Vlevo velká plocha editoru: hlavička „Přechod N / M · A název (tónina) → B název (tónina)“ a štítek „upraveno“; **waveformy A a B pod sebou** srovnané na takty (okno 8 taktů před až 8 po přechodu), fráze silnější čárou; tažení waveformy A posouvá začátek (snap na takt, Shift = 16taktová fráze).
+  - Pod nimi **přepínač křivky** (Hlasitost / Basy / Středy / Výšky / Filtr / Echo) a **dvě velké lane** (A a B) pro vybranou křivku, druhý deck slabě v pozadí; pod tím **miniatury všech šesti křivek** obou decků, klik = přepnutí.
+  - Body: tažení (snap na dobu, Shift = ¼ doby), dvojklik do prázdna přidá, dvojklik na bod mění tvar (lineární / držet / S-křivka), Alt-klik smaže.
+  - Vpravo **panel**: technika, délka (cut / 8 / 16 / 32 / 64), tempo (B → tempo A v %, key lock; nad 8 BPM varování), začátek (takt A, takt B), tabulka **„teď“** (hodnoty všech knobů A a B na pozici přehrávání), transport (Přehrát přechod, Smyčka, Podle techniky, Zpět) a **„Na flashce“** (které body se zapíšou).
+  - Klávesy: mezerník přehrát/pauza, L smyčka, ⌘Z zpět.
 - **Undo/redo** pro editor přechodů (dnešní cue editor má undo, stejný princip).
 - Ukládá se průběžně (žádné „Uložit“).
 - Lokalizace cs/en/de přes stávající i18n.
