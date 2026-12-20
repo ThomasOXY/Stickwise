@@ -510,6 +510,10 @@ export interface MixSegment {
   track: number;
   setStart: number;
   setEnd: number;
+  /** Track position (seconds) at `setStart`. */
+  trackStart: number;
+  /** Playback speed over the segment (> 1 faster). */
+  ratio: number;
 }
 
 export interface MixTimeline {

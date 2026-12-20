@@ -41,6 +41,10 @@ pub struct SegmentDto {
     pub track: usize,
     pub set_start: f64,
     pub set_end: f64,
+    /// Track position (seconds) at `set_start`.
+    pub track_start: f64,
+    /// Playback speed over the segment (> 1 faster).
+    pub ratio: f64,
 }
 
 #[derive(Serialize)]
@@ -117,7 +121,7 @@ fn timeline_dto(doc: &MixDoc) -> TimelineDto {
         segments: tl
             .segments
             .iter()
-            .map(|s| SegmentDto { track: s.track, set_start: s.set_start, set_end: s.set_end })
+            .map(|s| SegmentDto { track: s.track, set_start: s.set_start, set_end: s.set_end, track_start: s.track_start, ratio: s.ratio })
             .collect(),
         transitions: tl.transitions.clone(),
         total: tl.total,
