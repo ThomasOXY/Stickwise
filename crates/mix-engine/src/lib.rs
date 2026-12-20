@@ -6,10 +6,12 @@
 //! edit or a tempo change.
 
 pub mod beats;
+pub mod deck;
 pub mod decode;
 pub mod doc;
 pub mod dsp;
 pub mod technique;
+pub mod timeline;
 
 /// What can go wrong opening, decoding or playing audio.
 #[derive(Debug, thiserror::Error)]

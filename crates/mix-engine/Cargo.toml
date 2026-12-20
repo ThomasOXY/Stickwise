@@ -10,6 +10,7 @@ analysis.workspace = true
 analyzer.workspace = true
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "isomp4", "flac", "wav", "pcm", "aiff", "alac"] }
 serde = { version = "1", features = ["derive"] }
+signalsmith-stretch = "0.1"
 thiserror.workspace = true
 
 [dev-dependencies]
