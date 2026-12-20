@@ -19,6 +19,16 @@ use crate::dsp::limiter::Limiter;
 use crate::dsp::db_to_gain;
 use crate::timeline::{Timeline, beat_map};
 
+/// Where a transition's outgoing curves start: its start, or its earliest
+/// curve point before it.
+fn earliest_beat(t: &crate::doc::MixTransition) -> f64 {
+    let a = &t.a;
+    [&a.volume, &a.low, &a.mid, &a.high, &a.filter, &a.echo]
+        .iter()
+        .filter_map(|c| c.0.first().map(|p| p.beat))
+        .fold(0.0, f64::min)
+}
+
 /// A seek starts this much earlier and throws it away, so filters, echo and
 /// stretcher are warm and the seek sounds like playing through.
 pub const PREROLL_SECS: f64 = 2.0;
@@ -143,22 +153,26 @@ impl Renderer {
         done
     }
 
-    /// Deck state for a segment at set time `t`: its incoming transition's
-    /// B curves until that transition ends, its outgoing one's A curves from
-    /// when that one starts, neutral between. Beats are counted in the
-    /// outgoing track of the transition concerned.
+    /// Deck state for a segment at set time `t`. Its outgoing transition's A
+    /// curves apply from that transition's start, or from its earliest curve
+    /// point if one lies before the start (an echo sent early). Until then the
+    /// incoming transition's B curves apply, holding their last values once
+    /// that transition is over. Beats are counted in the outgoing track of the
+    /// transition concerned.
     fn deck_state(&self, segment: usize, t: f64) -> DeckState {
         let k = self.timeline.segments[segment].track;
-        if k > 0
-            && let Some(&(_, end)) = self.timeline.transitions.get(k - 1)
-            && t < end
+        if let Some(out) = self.doc.transitions.get(k)
+            && k < self.timeline.transitions.len()
+            && let Some(beat) = self.transition_beat(k, t)
+            && beat >= earliest_beat(out)
         {
-            return self.transition_beat(k - 1, t).map_or(DeckState::NEUTRAL, |b| self.doc.transitions[k - 1].b.at(b));
+            return out.a.at(beat);
         }
-        if let Some(&(start, _)) = self.timeline.transitions.get(k)
-            && t >= start
+        if k > 0
+            && let Some(inc) = self.doc.transitions.get(k - 1)
+            && let Some(beat) = self.transition_beat(k - 1, t)
         {
-            return self.transition_beat(k, t).map_or(DeckState::NEUTRAL, |b| self.doc.transitions[k].a.at(b));
+            return inc.b.at(beat);
         }
         DeckState::NEUTRAL
     }
@@ -396,6 +410,31 @@ pub(crate) mod tests {
             assert!(db.abs() < 0.5, "at {at}: {db} dB");
             assert!((power(&got, 330.0) / power(want, 330.0) - 1.0).abs() < 0.1, "at {at}");
         }
+    }
+
+    #[test]
+    fn curves_reach_before_and_hold_after() {
+        use crate::doc::{Curve, Shape};
+        let d = tempfile::tempdir().unwrap();
+        let mut doc = doc(d.path());
+        doc.tracks.push(tone(d.path(), "c.wav", 440.0));
+        let mut second = doc.transitions[0].clone();
+        second.start_at_beat = 24.0;
+        doc.transitions.push(second);
+        // Echo sent 4 beats early in transition 0; B's low left at -6 dB after it.
+        doc.transitions[0].a.echo = Curve::new(&[(-4.0, 1.0, Shape::Hold)]);
+        doc.transitions[0].b.low = Curve::new(&[(0.0, -60.0, Shape::Hold), (8.0, -6.0, Shape::Linear)]);
+        let r = Renderer::new(doc, RATE).unwrap();
+        let (s0, e0) = r.timeline().transitions[0];
+        // 2 beats (1 s at 120 BPM) before transition 0 starts: echo already on.
+        assert_eq!(r.deck_state(0, s0 - 1.0).echo, 1.0);
+        assert_eq!(r.deck_state(0, s0 - 3.0).echo, 0.0);
+        // B well after transition 0: still -6 dB on the low band…
+        let (s1, _) = r.timeline().transitions[1];
+        assert!(s1 > e0 + 1.0);
+        assert_eq!(r.deck_state(1, (e0 + s1) / 2.0).low, -6.0);
+        // …until its own outgoing transition takes over.
+        assert_eq!(r.deck_state(1, s1 + 0.1).low, 0.0);
     }
 
     #[test]
