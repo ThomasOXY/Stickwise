@@ -140,6 +140,25 @@
         "other": "{count} tvrdých přechodů"
       },
       "smooth": "všechny přechody sedí"
+    },
+    "mix": {
+      "title": "Mix setu",
+      "play": "Přehrát set",
+      "pause": "Pauza",
+      "resume": "Pokračovat",
+      "playHint": "Celý set v kuse, srovnaný na tempo, s přechody podle techniky",
+      "seekHint": "Klikni a hraj odsud",
+      "loading": "Připravuju mix…",
+      "missing": {
+        "one": "{count} skladba chybí na disku, set hraje bez ní",
+        "few": "{count} skladby chybí na disku, set hraje bez nich",
+        "other": "{count} skladeb chybí na disku, set hraje bez nich"
+      },
+      "stretchHigh": "Přechod {n}: skladba se natahuje o {percent} %",
+      "noGrid": "{title}: bez beat gridu, hraje bez srovnání tempa",
+      "overlap": "Přechod {n} by začal dřív, než skončí předchozí; posunuto",
+      "applyFirst": "Nejdřív použij navržené pořadí, pak si přechody poslechneš",
+      "error": "Mix nejde přehrát: {error}"
     }
   },
   "en": {
@@ -273,6 +292,24 @@
         "other": "{count} rough transitions"
       },
       "smooth": "all transitions fit"
+    },
+    "mix": {
+      "title": "Set mix",
+      "play": "Play set",
+      "pause": "Pause",
+      "resume": "Resume",
+      "playHint": "The whole set in one go, beat-matched, with transitions by technique",
+      "seekHint": "Click to play from here",
+      "loading": "Preparing the mix…",
+      "missing": {
+        "one": "{count} track is missing on disk; the set plays without it",
+        "other": "{count} tracks are missing on disk; the set plays without them"
+      },
+      "stretchHigh": "Transition {n}: the track is stretched by {percent} %",
+      "noGrid": "{title}: no beat grid, plays without tempo matching",
+      "overlap": "Transition {n} would start before the previous one ends; moved",
+      "applyFirst": "Apply the suggested order first, then listen to the transitions",
+      "error": "Cannot play the mix: {error}"
     }
   },
   "de": {
@@ -406,6 +443,24 @@
         "other": "{count} harte Übergänge"
       },
       "smooth": "alle Übergänge passen"
+    },
+    "mix": {
+      "title": "Set-Mix",
+      "play": "Set abspielen",
+      "pause": "Pause",
+      "resume": "Weiter",
+      "playHint": "Das ganze Set am Stück, beatgematcht, mit Übergängen nach Technik",
+      "seekHint": "Klicken, um ab hier zu spielen",
+      "loading": "Mix wird vorbereitet…",
+      "missing": {
+        "one": "{count} Track fehlt auf der Platte; das Set spielt ohne ihn",
+        "other": "{count} Tracks fehlen auf der Platte; das Set spielt ohne sie"
+      },
+      "stretchHigh": "Übergang {n}: der Track wird um {percent} % gestreckt",
+      "noGrid": "{title}: kein Beatgrid, spielt ohne Tempoangleichung",
+      "overlap": "Übergang {n} würde vor dem Ende des vorigen beginnen; verschoben",
+      "applyFirst": "Übernimm zuerst die vorgeschlagene Reihenfolge, dann kannst du die Übergänge anhören",
+      "error": "Der Mix lässt sich nicht abspielen: {error}"
     }
   }
 }

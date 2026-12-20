@@ -500,3 +500,57 @@ export const api = {
   smartCueApply: (path: string, trackIds: number[], replace: boolean) =>
     invoke<SmartCueBatch>("smart_cue_apply", { path, trackIds, replace }),
 };
+
+// ---- Set Mix (crates/mix-engine via app/src-tauri/src/mix_cmds.rs) ----
+
+export interface MixTrack {
+  id: number;
+  title: string;
+  path: string;
+  bpm: number;
+  duration: number;
+  gainDb: number;
+}
+
+export interface MixTransitionDoc {
+  technique: string;
+  startAtBeat: number;
+  cueInBeat: number;
+  bars: number;
+  tempoMode: "hold" | "native" | "ramp";
+  edited: boolean;
+}
+
+export interface MixSegment {
+  track: number;
+  setStart: number;
+  setEnd: number;
+}
+
+export interface MixTimeline {
+  segments: MixSegment[];
+  /** Set seconds [start, end] of each transition. */
+  transitions: [number, number][];
+  total: number;
+}
+
+export type MixIssue =
+  | { kind: "overlap"; transition: number; clippedToBeat: number }
+  | { kind: "stretchHigh"; transition: number; percent: number }
+  | { kind: "noGrid"; track: number };
+
+export interface MixLoad {
+  doc: { tracks: MixTrack[]; transitions: MixTransitionDoc[] };
+  timeline: MixTimeline;
+  issues: MixIssue[];
+  missing: string[];
+}
+
+export const mix = {
+  load: (setId: number, opts: { level?: string; curve?: string; regenerate?: boolean } = {}) =>
+    invoke<MixLoad>("mix_load", { setId, ...opts }),
+  play: (setId: number, fromSecs: number) => invoke<void>("mix_play", { setId, fromSecs }),
+  pause: () => invoke<void>("mix_pause"),
+  seek: (secs: number) => invoke<void>("mix_seek", { secs }),
+  stop: () => invoke<void>("mix_stop"),
+};

@@ -55,18 +55,22 @@ pub struct Assembled {
 
 /// Put the set together: for each neighbouring pair the stored transition,
 /// else the planner's turned into curves (spec 6.1/6.2). `planned[k]` is the
-/// planner's transition from `tracks[k]` to `tracks[k + 1]`.
+/// planner's transition from `tracks[k]` to `tracks[k + 1]`. With
+/// `regenerate`, only hand-edited stored transitions are kept.
 pub fn assemble(
     tracks: Vec<MixTrack>,
     planned: &[Transition],
     stored: &dyn Fn(i64, i64) -> Option<(String, bool)>,
+    regenerate: bool,
 ) -> Assembled {
     let mut transitions = Vec::new();
     let mut new = Vec::new();
     let mut set_bpm = tracks.first().map_or(0.0, |t| t.bpm);
     for k in 0..tracks.len().saturating_sub(1) {
         let (a, b) = (&tracks[k], &tracks[k + 1]);
-        let kept = stored(a.id, b.id).and_then(|(body, _)| serde_json::from_str::<MixTransition>(&body).ok());
+        let kept = stored(a.id, b.id)
+            .filter(|(_, edited)| *edited || !regenerate)
+            .and_then(|(body, _)| serde_json::from_str::<MixTransition>(&body).ok());
         let t = match kept {
             Some(t) => t,
             None => {
@@ -125,7 +129,7 @@ fn track_beats(app: &AppHandle, t: &library::Track) -> Vec<(u32, u16)> {
 
 /// The set's mix from the library; stores newly generated transitions and
 /// forgets those of pairs that are no longer neighbours.
-fn build(app: &AppHandle, set_id: i64) -> CmdResult<(MixDoc, Vec<Issue>, Vec<String>)> {
+fn build(app: &AppHandle, set_id: i64, params: Params, regenerate: bool) -> CmdResult<(MixDoc, Vec<Issue>, Vec<String>)> {
     let (lists, tracks) = lib(app, |l| Ok((l.playlists()?, l.tracks()?)))?;
     let set = lists.iter().find(|p| p.id == set_id).ok_or_else(|| i18n::t!("app.mix.noSet"))?;
     let by_id: std::collections::HashMap<i64, &library::Track> = tracks.iter().map(|t| (t.id, t)).collect();
@@ -147,7 +151,7 @@ fn build(app: &AppHandle, set_id: i64) -> CmdResult<(MixDoc, Vec<Issue>, Vec<Str
         return Err(i18n::t!("app.library.setTooSmall"));
     }
     let pool: Vec<_> = present.iter().map(|t| plan_track(app, t)).collect();
-    let plan = plan_in_order(&pool, &Params { minutes: 0.0, level: Level::Advanced, curve: Curve::PeakTime });
+    let plan = plan_in_order(&pool, &params);
     let gains: Vec<f32> = present
         .iter()
         .map(|t| {
@@ -173,7 +177,7 @@ fn build(app: &AppHandle, set_id: i64) -> CmdResult<(MixDoc, Vec<Issue>, Vec<Str
         })
         .collect();
     let stored = |from: i64, to: i64| lib(app, |l| l.set_transition(set_id, from, to)).ok().flatten();
-    let a = assemble(mtracks, &plan.transitions, &stored);
+    let a = assemble(mtracks, &plan.transitions, &stored, regenerate);
     let pairs: Vec<(i64, i64)> = a.doc.tracks.windows(2).map(|w| (w[0].id, w[1].id)).collect();
     lib(app, |l| {
         for (from, to, body) in &a.new {
@@ -206,10 +210,37 @@ fn measure_levels(app: AppHandle, set_id: i64, tracks: Vec<library::Track>) {
     });
 }
 
+/// Planner settings for generating transitions (the planner's names).
+fn params(level: Option<&str>, curve: Option<&str>) -> Params {
+    Params {
+        minutes: 0.0,
+        level: match level {
+            Some("beginner") => Level::Beginner,
+            Some("pro") => Level::Pro,
+            _ => Level::Advanced,
+        },
+        curve: match curve {
+            Some("warmup") => Curve::WarmUp,
+            Some("closing") => Curve::Closing,
+            Some("journey") => Curve::Journey,
+            _ => Curve::PeakTime,
+        },
+    }
+}
+
+/// The set's mix. `regenerate` (after the DJ applied a new plan) replaces
+/// the transitions they did not edit with ones from `level` / `curve`.
 #[tauri::command]
-pub async fn mix_load(app: AppHandle, set_id: i64) -> CmdResult<MixLoadDto> {
+pub async fn mix_load(
+    app: AppHandle,
+    set_id: i64,
+    level: Option<String>,
+    curve: Option<String>,
+    regenerate: Option<bool>,
+) -> CmdResult<MixLoadDto> {
     blocking(move || {
-        let (doc, issues, missing) = build(&app, set_id)?;
+        let p = params(level.as_deref(), curve.as_deref());
+        let (doc, issues, missing) = build(&app, set_id, p, regenerate.unwrap_or(false))?;
         let state = app.state::<MixState>();
         if let Some((id, player)) = state.0.lock().map_err(crate::commands::err)?.as_ref()
             && *id == set_id
@@ -243,7 +274,7 @@ pub async fn mix_play(app: AppHandle, set_id: i64, from_secs: f64) -> CmdResult<
         let mut slot = state.0.lock().map_err(crate::commands::err)?;
         if !matches!(slot.as_ref(), Some((id, _)) if *id == set_id) {
             *slot = None; // stops the old one
-            let (doc, _, _) = build(&app, set_id)?;
+            let (doc, _, _) = build(&app, set_id, params(None, None), false)?;
             let player = Player::start(doc, emitter(app.clone())).map_err(|e| e.to_string())?;
             *slot = Some((set_id, player));
         }
@@ -327,6 +358,7 @@ mod tests {
             vec![track(1, 124.0), track(2, 125.0), track(3, 140.0)],
             &[planned(Technique::LongBlend), planned(Technique::LongBlend)],
             &stored,
+            false,
         );
         assert_eq!(a.doc.transitions.len(), 2);
         assert_eq!(a.doc.transitions[0], mine);
@@ -339,8 +371,20 @@ mod tests {
     #[test]
     fn a_broken_stored_body_is_regenerated() {
         let stored = |_: i64, _: i64| Some(("not json".to_string(), true));
-        let a = assemble(vec![track(1, 124.0), track(2, 124.0)], &[planned(Technique::LongBlend)], &stored);
+        let a = assemble(vec![track(1, 124.0), track(2, 124.0)], &[planned(Technique::LongBlend)], &stored, false);
         assert_eq!(a.doc.transitions[0].technique, "long-blend");
+        assert_eq!(a.new.len(), 1);
+    }
+
+    #[test]
+    fn regenerating_keeps_only_edited() {
+        let old = serde_json::to_string(&MixTransition { technique: "echo-out".into(), ..Default::default() }).unwrap();
+        let stored = move |from: i64, _: i64| Some((old.clone(), from == 1));
+        let tracks = vec![track(1, 124.0), track(2, 124.0), track(3, 124.0)];
+        let p = [planned(Technique::LongBlend), planned(Technique::LongBlend)];
+        let a = assemble(tracks, &p, &stored, true);
+        assert_eq!(a.doc.transitions[0].technique, "echo-out"); // edited: kept
+        assert_eq!(a.doc.transitions[1].technique, "long-blend"); // regenerated
         assert_eq!(a.new.len(), 1);
     }
 }

@@ -1,7 +1,10 @@
 <script lang="ts">
-  import { Check, Headphones, LoaderCircle, Play, Route, Sparkles, Square, TrendingUp, TriangleAlert, Undo2, X } from "@lucide/svelte";
-  import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-  import { onDestroy } from "svelte";
+  import { Check, LoaderCircle, Pause, Play, Route, Sparkles, Square, TrendingUp, TriangleAlert, Undo2, X } from "@lucide/svelte";
+  import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
+  import { onDestroy, untrack } from "svelte";
+  import { mix, type MixLoad } from "./api";
+  import MixStrip from "./MixStrip.svelte";
   import { cueTime, keyColor, time } from "./format";
   import { t, type Key } from "./i18n.svelte";
   import { PLAN_CURVES, PLAN_LEVELS, prefs } from "./prefs.svelte";
@@ -117,6 +120,8 @@
         ]),
         mode: cueMode,
       });
+      // The mix follows the new order; transitions the DJ did not edit follow the new plan.
+      await mix.load(set.id, { level, curve, regenerate: true }).catch(() => null);
       await app.reloadLibrary();
       app.cues = {};
       app.memCount = {};
@@ -143,107 +148,119 @@
   }
 
 
-  // ---- transition preview: both tracks over each other as planned ----
+  // ---- listening: the whole set through the mix engine ----
+  let mixData = $state<MixLoad | null>(null);
+  let mixBusy = $state(false);
+  /** Set seconds being heard. */
+  let position = $state(0);
+  let playing = $state(false);
+  /** Transition being previewed (plan index) and where its preview stops. */
   let playingIdx = $state<number | null>(null);
-  /** Playing all transitions one after another. */
-  let chain = $state(false);
-  let audioA: HTMLAudioElement | null = null;
-  let audioB: HTMLAudioElement | null = null;
-  let raf = 0;
+  let stopAt: number | null = null;
+
+  async function loadMix(regenerate = false) {
+    if (!set || pool < 2) {
+      mixData = null;
+      return;
+    }
+    mixBusy = true;
+    try {
+      mixData = await mix.load(set.id, { level, curve, regenerate });
+    } catch (e) {
+      mixData = null;
+      app.error = t("planner.mix.error", { error: String(e) });
+    } finally {
+      mixBusy = false;
+    }
+  }
+  $effect(() => {
+    void set?.id;
+    void set?.trackIds.length;
+    untrack(() => loadMix());
+  });
 
   function stopPreview() {
-    cancelAnimationFrame(raf);
-    audioA?.pause();
-    audioB?.pause();
-    audioA = audioB = null;
+    mix.pause();
+    playing = false;
     playingIdx = null;
-  }
-  onDestroy(stopPreview);
-
-  function preview(i: number) {
-    chain = false;
-    if (playingIdx === i) return stopPreview();
-    play(i);
+    stopAt = null;
   }
 
-  function previewAll() {
-    if (chain) {
-      chain = false;
-      return stopPreview();
+  const offs = [
+    listen<number>("mix:position", (e) => {
+      position = e.payload;
+      if (stopAt != null && position >= stopAt) stopPreview();
+    }),
+    listen("mix:ended", () => {
+      playing = false;
+      playingIdx = null;
+      stopAt = null;
+    }),
+    listen<string>("mix:error", (e) => (app.error = t("planner.mix.error", { error: e.payload }))),
+    listen<number>("mix:levels", (e) => {
+      if (e.payload === set?.id) loadMix();
+    }),
+  ];
+  onDestroy(() => {
+    offs.forEach((off) => off.then((f) => f()));
+    mix.stop();
+  });
+
+  async function playFrom(secs: number) {
+    if (!set) return;
+    position = secs;
+    try {
+      await mix.play(set.id, secs);
+      playing = true;
+    } catch (e) {
+      app.error = t("planner.mix.error", { error: String(e) });
     }
-    play(0);
-    chain = playingIdx != null;
   }
 
-  function play(i: number) {
-    stopPreview();
-    if (!plan) return;
-    const tr = plan.transitions[i];
-    if (!tr) return;
-    const A = app.trackById.get(tr.from);
-    const B = app.trackById.get(tr.to);
-    const pa = plan.tracks[i];
-    const pb = plan.tracks[i + 1];
-    if (!A || !B || !pa || !pb) return;
-    const bar = 240 / Math.max(60, pa.bpm);
-    const start = tr.startAtMs / 1000;
-    // The moment the trick lands in A (a drop for swaps), else the start.
-    const key = tr.aMarks.length > 1 ? tr.aMarks[1][0] / 1000 : start;
-    const blend = (tr.technique === "breakdown-blend" ? 16 : tr.bars) * bar;
-    const end = Math.max(key + 8 * bar, start + blend + 4 * bar);
-    audioA = new Audio(convertFileSrc(A.absPath));
-    audioB = new Audio(convertFileSrc(B.absPath));
-    audioB.playbackRate = pa.bpm / Math.max(1, pb.bpm);
-    audioB.preservesPitch = true;
-    audioA.currentTime = Math.max(0, start - 8 * bar);
-    audioB.currentTime = tr.cueInMs / 1000;
-    audioB.volume = 0;
-    audioA.play().catch((e) => (app.error = t("planner.previewError", { error: e.message ?? e })));
-    playingIdx = i;
-    let bStarted = false;
-    const tick = () => {
-      if (!audioA || !audioB) return;
-      const a = audioA.currentTime;
-      if (!bStarted && a >= start) {
-        bStarted = true;
-        audioB.play().catch(() => {});
-      }
-      const t = a - start;
-      let va = 1;
-      let vb = 0;
-      if (bStarted) {
-        switch (tr.technique) {
-          case "drop-swap":
-            vb = a < key ? 0.7 : 1;
-            va = a < key ? 1 : 0;
-            break;
-          case "double-drop":
-            vb = 1;
-            va = a < key + 8 * bar ? 1 : Math.max(0, 1 - (a - key - 8 * bar) / (4 * bar));
-            break;
-          case "echo-out":
-            vb = 1;
-            va = Math.max(0, 1 - t / bar);
-            break;
-          default:
-            vb = Math.min(1, t / (blend / 2));
-            va = t < blend / 2 ? 1 : Math.max(0, 1 - (t - blend / 2) / (blend / 2));
-        }
-      }
-      audioA.volume = Math.max(0, Math.min(1, va));
-      audioB.volume = Math.max(0, Math.min(1, vb));
-      if (a >= end) {
-        stopPreview();
-        if (chain && plan && i + 1 < plan.transitions.length) {
-          open = i + 1;
-          play(i + 1);
-        } else chain = false;
-        return;
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
+  function togglePlay() {
+    if (playing) return stopPreview();
+    playingIdx = null;
+    stopAt = null;
+    playFrom(mixData && position >= mixData.timeline.total - 0.5 ? 0 : position);
   }
+
+  function seekTo(secs: number) {
+    position = secs;
+    playingIdx = null;
+    stopAt = null;
+    if (playing) mix.seek(secs);
+  }
+
+  /** Index of a plan transition in the mix (they differ while a suggested order is not applied). */
+  function mixIndex(tr: Transition): number {
+    const tracks = mixData?.doc.tracks ?? [];
+    return tracks.findIndex((x, k) => x.id === tr.from && tracks[k + 1]?.id === tr.to);
+  }
+
+  /** Play a transition from 8 bars before to 8 bars after. */
+  function preview(i: number) {
+    if (playingIdx === i) return stopPreview();
+    const tr = plan?.transitions[i];
+    const k = tr ? mixIndex(tr) : -1;
+    if (!mixData || k < 0) return;
+    const [s, e] = mixData.timeline.transitions[k];
+    const bars8 = (32 * 60) / (mixData.doc.tracks[k].bpm || 120);
+    playingIdx = i;
+    stopAt = e + bars8;
+    playFrom(Math.max(0, s - bars8));
+  }
+
+  const warnings = $derived.by(() => {
+    if (!mixData) return [] as string[];
+    const w: string[] = [];
+    if (mixData.missing.length) w.push(t("planner.mix.missing", { count: mixData.missing.length }));
+    for (const i of mixData.issues) {
+      if (i.kind === "stretchHigh") w.push(t("planner.mix.stretchHigh", { n: i.transition + 1, percent: Math.abs(i.percent).toFixed(1) }));
+      else if (i.kind === "noGrid") w.push(t("planner.mix.noGrid", { title: mixData.doc.tracks[i.track]?.title ?? "?" }));
+      else w.push(t("planner.mix.overlap", { n: i.transition + 1 }));
+    }
+    return w;
+  });
 
   const TECH_COLOR: Record<string, string> = {
     "long-blend": "var(--text-2)",
@@ -359,6 +376,23 @@
   </aside>
 
   <div class="result">
+    {#if mixData}
+      <div class="mixbar">
+        <button class="btn" onclick={togglePlay} title={t("planner.mix.playHint")}>
+          {#if playing}<Pause size={14} /> {t("planner.mix.pause")}{:else}<Play size={13} fill="currentColor" /> {position > 0.5 ? t("planner.mix.resume") : t("planner.mix.play")}{/if}
+        </button>
+        <div class="strip">
+          <MixStrip timeline={mixData.timeline} titles={mixData.doc.tracks.map((x) => x.title)} {position} onseek={seekTo} />
+        </div>
+      </div>
+      {#if warnings.length}
+        <ul class="mixwarn">
+          {#each warnings as w}<li><TriangleAlert size={12} /> {w}</li>{/each}
+        </ul>
+      {/if}
+    {:else if mixBusy}
+      <p class="sub mixload"><LoaderCircle size={13} class="spin" /> {t("planner.mix.loading")}</p>
+    {/if}
     {#if !plan}
       <div class="empty">
         <Route size={28} />
@@ -380,9 +414,6 @@
             {t("planner.harmony", { ok: counts.ok, count: plan.transitions.length })} · {t("planner.tempoRange", { pitch: maxPitch.toFixed(0) })}{#if counts.boost} · {t("planner.boosts", { count: counts.boost })}{/if}{#if counts.warn} · {t("planner.hardOnes", { count: counts.warn })}{/if}
           </span>
         </div>
-        <button class="btn" onclick={previewAll} disabled={!plan.transitions.length} title={t("planner.listenHint")}>
-          {#if chain}<Square size={13} fill="currentColor" /> {t("common.stop")}{:else}<Headphones size={15} /> {t("planner.listen")}{/if}
-        </button>
         <button class="btn primary" onclick={apply} disabled={busy || applied}>
           {#if applied}<Check size={15} /> {t("planner.saved")}{:else}<Check size={15} /> {keepOrder ? t("planner.saveCues") : t("planner.applyAll")}{/if}
         </button>
@@ -428,7 +459,7 @@
               </button>
               <span class="tech" style:--c={TECH_COLOR[tr.technique] ?? "var(--text-2)"}>{tr.techniqueName}</span>
               <span class="from">{t("planner.fromTime", { time: cueTime(tr.startAtMs) })}</span>
-              <button class="prev" class:on={playingIdx === i} onclick={() => preview(i)} title={t("planner.previewHint")} aria-label={t("planner.preview")}>
+              <button class="prev" class:on={playingIdx === i} onclick={() => preview(i)} disabled={mixIndex(tr) < 0} title={mixIndex(tr) < 0 ? t("planner.mix.applyFirst") : t("planner.previewHint")} aria-label={t("planner.preview")}>
                 {#if playingIdx === i}<Square size={10} fill="currentColor" />{:else}<Play size={10} fill="currentColor" />{/if}
               </button>
             </div>
@@ -453,6 +484,40 @@
 </section>
 
 <style>
+  .mixbar {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  .mixbar .btn {
+    flex: none;
+    margin-top: 10px;
+  }
+  .mixbar .strip {
+    flex: 1;
+    min-width: 0;
+  }
+  .mixwarn {
+    list-style: none;
+    margin: 0 0 10px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    color: var(--warn, var(--text-2));
+  }
+  .mixwarn li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mixload {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
   .planner {
     flex: 1;
     min-width: 0;
