@@ -130,7 +130,7 @@ Z každého (ručně upraveného nebo automatického) přechodu se odvodí znač
 
 - Import (`crates/library/src/folders.rs`, i import z rekordboxu, kde je komentář k dispozici) nově čte energii z: komentáře ve tvaru `8A - Energy 6` / `8A – Energy 6` (pomlčka i en-dash), pole Grouping, pole Label, a skrytého `TXXX:EnergyLevel`, pokud existuje.
 - Nový sloupec `tracks.energy_tag` (0 = neznámá, 1–10). Planner: `energy_tag` > vypočtená energie. (Ruční zadání energie v appce dnes neexistuje; až přibude, bude mít přednost.)
-- Formát ověřit jen čtením na několika souborech z knihovny uživatele, které Mixed In Key označil (cesty v paměti projektu, pouze čtení).
+- Formát ověřen čtením (2026-12-20): 155 skladeb v knihovně uživatele má komentář `9A - Energy 7` / `G#m - Energy 6` (Camelot nebo klasický zápis tóniny); MP3 nesou navíc `TXXX:EnergyLevel` se stejnou hodnotou (WAV ne). Grouping/Label se u nich nepoužívá.
 - Skladby už v knihovně se při dalším importu znovu nečtou → jednorázový průchod tagů existujících skladeb (na pozadí, jen čtení souborů).
 - Malé a nezávislé, může jít jako první krok.
 

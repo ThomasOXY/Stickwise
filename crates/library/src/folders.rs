@@ -36,6 +36,8 @@ pub struct NewTrack {
     pub comment: String,
     pub year: u32,
     pub track_number: u32,
+    /// Mixed In Key energy (1..=10), 0 = none.
+    pub energy_tag: u8,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -85,6 +87,27 @@ fn hidden(p: &Path) -> bool {
         .is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
 
+/// The `TXXX:EnergyLevel` frame Mixed In Key writes into ID3v2 tags, if
+/// any. lofty keeps user frames it does not know out of the generic tag, so
+/// the ID3v2 tag is read on its own (MP3, WAV, AIFF carry one).
+fn energy_level(path: &Path) -> String {
+    use lofty::config::ParseOptions;
+    use lofty::file::AudioFile;
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let Ok(mut file) = std::fs::File::open(path) else { return String::new() };
+    let opts = ParseOptions::new().read_properties(false);
+    let text = |t: Option<&lofty::id3::v2::Id3v2Tag>| {
+        t.and_then(|t| t.get_user_text("EnergyLevel")).map(|s| s.trim().to_string())
+    };
+    match ext.as_str() {
+        "mp3" => lofty::mpeg::MpegFile::read_from(&mut file, opts).ok().and_then(|f| text(f.id3v2())),
+        "wav" => lofty::iff::wav::WavFile::read_from(&mut file, opts).ok().and_then(|f| text(f.id3v2())),
+        "aif" | "aiff" => lofty::iff::aiff::AiffFile::read_from(&mut file, opts).ok().and_then(|f| text(f.id3v2())),
+        _ => None,
+    }
+    .unwrap_or_default()
+}
+
 fn name_of(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -126,6 +149,12 @@ pub fn read_track(path: &Path) -> NewTrack {
                 .find_map(|k| tag.get_string(k)?.trim().replace(',', ".").parse::<f64>().ok())
                 .filter(|b| (20.0..400.0).contains(b))
                 .unwrap_or(0.0);
+            t.energy_tag = crate::mik::energy_from_tags(
+                &t.comment,
+                &get(ItemKey::ContentGroup),
+                &t.label,
+                &energy_level(path),
+            );
         }
     }
     if t.title.is_empty() {
@@ -206,6 +235,22 @@ pub fn scan(paths: &[PathBuf]) -> Scan {
 }
 
 impl Library {
+    /// Tracks whose tags were never read for Mixed In Key energy: (id, path).
+    pub fn tracks_missing_energy_scan(&self) -> Result<Vec<(i64, String)>> {
+        let mut st = self.conn.prepare("SELECT id, path FROM tracks WHERE energy_scanned = 0 ORDER BY id")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// Store the energy read from a track's tags (0 = none) and mark it read.
+    pub fn set_energy_tag(&self, id: i64, energy: u8) -> Result<()> {
+        self.conn.execute(
+            "UPDATE tracks SET energy_tag = ?1, energy_scanned = 1 WHERE id = ?2",
+            params![energy, id],
+        )?;
+        Ok(())
+    }
+
     /// Library id of the file at `t.path`, adding it if it is new.
     fn add_track(tx: &rusqlite::Transaction, t: &NewTrack, r: &mut FolderReport) -> Result<i64> {
         let known: Option<i64> = tx
@@ -217,8 +262,8 @@ impl Library {
         }
         tx.execute(
             "INSERT INTO tracks(path, title, artist, album, genre, label, remixer, key, bpm, duration, bitrate, \
-             sample_rate, sample_depth, comment, year, track_number, date_added) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, date('now', 'localtime'))",
+             sample_rate, sample_depth, comment, year, track_number, energy_tag, energy_scanned, date_added) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 1, date('now', 'localtime'))",
             params![
                 t.path,
                 t.title,
@@ -235,7 +280,8 @@ impl Library {
                 t.sample_depth,
                 t.comment,
                 t.year,
-                t.track_number
+                t.track_number,
+                t.energy_tag
             ],
         )?;
         r.tracks_added += 1;
@@ -359,6 +405,58 @@ mod tests {
             title: path.into(),
             ..Default::default()
         }
+    }
+
+    /// A silent 0.1 s mono WAV.
+    fn wav(path: &Path) {
+        let samples = 4410u32;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        b.extend_from_slice(&1u16.to_le_bytes()); // mono
+        b.extend_from_slice(&44100u32.to_le_bytes());
+        b.extend_from_slice(&(44100u32 * 2).to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(samples * 2).to_le_bytes());
+        b.resize(b.len() + samples as usize * 2, 0);
+        std::fs::write(path, b).unwrap();
+    }
+
+    fn tagged(dir: &Path, name: &str, edit: impl FnOnce(&mut lofty::id3::v2::Id3v2Tag)) -> PathBuf {
+        use lofty::config::WriteOptions;
+        use lofty::tag::TagExt;
+        let p = dir.join(name);
+        wav(&p);
+        let mut t = lofty::id3::v2::Id3v2Tag::new();
+        t.set_title("T".into());
+        edit(&mut t);
+        t.save_to_path(&p, WriteOptions::default()).unwrap();
+        p
+    }
+
+    #[test]
+    fn reads_mixed_in_key_energy() {
+        use lofty::tag::Accessor;
+        let d = tempfile::tempdir().unwrap();
+        let p = tagged(d.path(), "c.wav", |t| t.set_comment("8A - Energy 6".into()));
+        assert_eq!(read_track(&p).energy_tag, 6);
+        let p = tagged(d.path(), "x.wav", |t| {
+            t.insert_user_text("EnergyLevel".into(), "8".into());
+        });
+        assert_eq!(read_track(&p).energy_tag, 8);
+        let p = tagged(d.path(), "g.wav", |t| {
+            let mut g = lofty::tag::Tag::new(lofty::tag::TagType::Id3v2);
+            g.insert_text(ItemKey::ContentGroup, "Energy 4".into());
+            *t = g.into();
+        });
+        assert_eq!(read_track(&p).energy_tag, 4);
+        let p = tagged(d.path(), "n.wav", |t| t.set_comment("nice".into()));
+        assert_eq!(read_track(&p).energy_tag, 0);
     }
 
     #[test]

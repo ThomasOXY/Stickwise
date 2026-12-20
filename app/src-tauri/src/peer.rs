@@ -121,11 +121,34 @@ pub fn start_fingerprints(app: AppHandle) {
             let mut all = true;
             let mut unreadable = Unreadable::default();
             loop {
+                energy_pass(&app);
                 fingerprint_pass(&app, all, &mut unreadable);
                 all = false;
                 std::thread::sleep(RESCAN);
             }
         });
+}
+
+/// Read the Mixed In Key energy of tracks whose tags were never read for it
+/// (tracks from before it was read, rekordbox imports). Files that are not
+/// there (a drive not plugged in) wait for a later pass.
+fn energy_pass(app: &AppHandle) {
+    let Ok(todo) = lib(app, |l| l.tracks_missing_energy_scan()) else { return };
+    let mut found = false;
+    for (id, path) in todo {
+        let path = std::path::Path::new(&path);
+        if !path.exists() {
+            continue;
+        }
+        let energy = library::folders::read_track(path).energy_tag;
+        found |= energy > 0;
+        if lib(app, |l| l.set_energy_tag(id, energy)).is_err() {
+            return;
+        }
+    }
+    if found {
+        let _ = app.emit("library-changed", ());
+    }
 }
 
 fn mtime(m: &std::fs::Metadata) -> i64 {
