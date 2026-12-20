@@ -304,6 +304,7 @@ pub(crate) mod tests {
                 start_at_beat: 16.0, // 8 s
                 cue_in_beat: 0.0,
                 bars: 4, // 16 beats = 8 s
+                key_beat: None,
                 tempo_mode: TempoMode::Hold,
                 a,
                 b,

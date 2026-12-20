@@ -42,6 +42,7 @@ fn main() {
             start_at_beat: start,
             cue_in_beat: 0.0,
             bars: 16,
+            key_beat: None,
             tempo_mode: mode,
             a: ca,
             b: cb,

@@ -165,6 +165,9 @@ pub struct MixTransition {
     pub cue_in_beat: f64,
     /// Blend length the technique was asked for (bars).
     pub bars: u32,
+    /// Where the trick lands in A (its drop for swaps), beats from the start.
+    #[serde(default)]
+    pub key_beat: Option<f64>,
     pub tempo_mode: TempoMode,
     /// Outgoing deck.
     pub a: DeckCurves,

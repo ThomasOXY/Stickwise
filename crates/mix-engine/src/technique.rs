@@ -81,6 +81,22 @@ pub fn curves_for(technique: Technique, bars: u32, key_beat: Option<f64>) -> (De
     }
 }
 
+/// The technique a stored id names (`Technique::id`).
+pub fn technique_from_id(id: &str) -> Option<Technique> {
+    [Technique::LongBlend, Technique::BreakdownBlend, Technique::DropSwap, Technique::DoubleDrop, Technique::EchoOut]
+        .into_iter()
+        .find(|t| t.id() == id)
+}
+
+/// Curves back to what the transition's technique makes of its length and
+/// key beat; start, cue-in, tempo and `edited` stay as they are.
+pub fn reset_curves(t: &mut MixTransition) {
+    let tech = technique_from_id(&t.technique).unwrap_or(Technique::LongBlend);
+    let (a, b) = curves_for(tech, t.bars, t.key_beat);
+    t.a = a;
+    t.b = b;
+}
+
 /// Tempo mode by the 8-BPM rule (spec 6.2): B follows the set tempo when it
 /// is close enough, else plays at its own.
 pub fn tempo_mode(set_bpm: f64, b_bpm: f64) -> TempoMode {
@@ -116,6 +132,7 @@ pub fn from_plan(t: &Transition, a: &BeatMap, b: &BeatMap, set_bpm: f64, b_bpm: 
         start_at_beat: start,
         cue_in_beat: round(b.beat_at(t.cue_in_ms as f64)),
         bars: t.bars,
+        key_beat: key,
         tempo_mode: mode,
         a: ca,
         b: cb,
@@ -205,6 +222,35 @@ mod tests {
             tips: vec![],
             cost: 0.0,
         }
+    }
+
+    #[test]
+    fn ids_round_trip() {
+        for t in [Technique::LongBlend, Technique::BreakdownBlend, Technique::DropSwap, Technique::DoubleDrop, Technique::EchoOut] {
+            assert_eq!(technique_from_id(t.id()), Some(t));
+        }
+        assert_eq!(technique_from_id("x"), None);
+    }
+
+    #[test]
+    fn reset_keeps_placement_and_edit_mark() {
+        let a = BeatMap::constant(120.0, 0.0, 600_000.0);
+        let mut t = from_plan(&plan(Technique::DropSwap, 120_000, 136_000), &a, &a, 124.0, 124.0);
+        assert_eq!(t.key_beat, Some(32.0));
+        t.technique = "long-blend".into();
+        t.bars = 8;
+        t.start_at_beat = 300.0;
+        t.edited = true;
+        t.a.volume.0[0].beat = 3.0; // hand-moved
+        reset_curves(&mut t);
+        assert_eq!(t.length_beats(), 32.0);
+        assert_eq!((t.start_at_beat, t.edited), (300.0, true));
+    }
+
+    #[test]
+    fn old_bodies_have_no_key_beat() {
+        let t: MixTransition = serde_json::from_str(r#"{"technique":"long-blend","startAtBeat":1.0,"cueInBeat":0.0,"bars":16,"tempoMode":"hold","a":{},"b":{},"edited":false}"#).unwrap();
+        assert_eq!(t.key_beat, None);
     }
 
     #[test]
