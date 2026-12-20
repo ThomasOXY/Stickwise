@@ -567,6 +567,14 @@ export interface AssistantStatus {
   chat: number;
 }
 
+/** A list the DJ picks from: the model, the effort. */
+export interface AssistantPicker {
+  id: "model" | "effort";
+  name: string;
+  current: string;
+  options: { value: string; name: string; description: string }[];
+}
+
 /** What the DJ has open, sent with every message. */
 export interface AssistantView {
   playlistId: number | null;
@@ -617,12 +625,15 @@ export type AssistantEvent = { chat?: number } & (
   | { type: "done"; stopReason: string }
   | { type: "error"; message: string }
   | { type: "installed" }
+  | { type: "options"; options: AssistantPicker[] }
 );
 
 export const assistantApi = {
   status: () => invoke<AssistantStatus>("assistant_status"),
   install: () => invoke<number>("assistant_install"),
   send: (text: string, view: AssistantView) => invoke<number>("assistant_send", { text, view }),
+  options: () => invoke<AssistantPicker[]>("assistant_options"),
+  choose: (id: string, value: string) => invoke<AssistantPicker[]>("assistant_choose", { id, value }),
   cancel: () => invoke<void>("assistant_cancel"),
   reset: () => invoke<number>("assistant_reset"),
   confirm: (id: number, approve: boolean) => invoke<boolean>("assistant_confirm", { id, approve }),

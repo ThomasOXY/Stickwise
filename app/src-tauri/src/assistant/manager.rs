@@ -142,6 +142,69 @@ pub fn build_prompt(text: &str, note: &str, first: Option<&str>) -> String {
     }
 }
 
+// ---------- model and effort ----------
+
+/// The agent's config options the DJ may change. Not `mode` (permissions)
+/// or the others: they are not for a library assistant.
+pub const PICKERS: [&str; 2] = ["model", "effort"];
+const CHOICES: &str = "choices.json";
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Choice {
+    pub value: String,
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Picker {
+    pub id: String,
+    pub name: String,
+    pub current: String,
+    pub options: Vec<Choice>,
+}
+
+/// Model and effort lists from the agent's options (ACP select options,
+/// flat or in groups), showing the DJ's choice where the list has it.
+pub fn pickers(options: &Value, choices: &[(String, String)]) -> Vec<Picker> {
+    let Some(all) = options.as_array() else { return Vec::new() };
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    PICKERS
+        .iter()
+        .filter_map(|id| all.iter().find(|o| o["id"] == *id && o["type"] == "select"))
+        .map(|o| {
+            let mut list = Vec::new();
+            for x in o["options"].as_array().into_iter().flatten() {
+                let items = match x.get("options").and_then(Value::as_array) {
+                    Some(group) => group.clone(),
+                    None => vec![x.clone()],
+                };
+                for i in items {
+                    list.push(Choice { value: text(&i, "value"), name: text(&i, "name"), description: text(&i, "description") });
+                }
+            }
+            let id = text(o, "id");
+            let chosen = choices.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone()).filter(|v| list.iter().any(|c| &c.value == v));
+            Picker { name: text(o, "name"), current: chosen.unwrap_or_else(|| text(o, "currentValue")), id, options: list }
+        })
+        .collect()
+}
+
+fn load_choices(path: &Path) -> Vec<(String, String)> {
+    let map: HashMap<String, String> = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let mut v: Vec<(String, String)> = map.into_iter().filter(|(k, _)| PICKERS.contains(&k.as_str())).collect();
+    v.sort_by_key(|(k, _)| PICKERS.iter().position(|p| p == k));
+    v
+}
+
+fn save_choices(path: &Path, choices: &[(String, String)]) {
+    let map: HashMap<&str, &str> = choices.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, serde_json::to_vec_pretty(&map).unwrap_or_default());
+}
+
 // ---------- finding programs ----------
 
 fn home() -> PathBuf {
@@ -210,6 +273,14 @@ pub struct Assistant {
     install: Mutex<Option<u32>>,
     auth: Arc<Mutex<Option<Value>>>,
     backfill: std::sync::atomic::AtomicBool,
+    /// One agent start at a time (a message and the model list).
+    start_gate: Mutex<()>,
+    /// The DJ's model and effort, remembered in `choices.json`.
+    choices: Mutex<Vec<(String, String)>>,
+    /// The agent's config options as last seen.
+    options: Mutex<Value>,
+    /// Choices changed while a turn ran: set them before the next one.
+    dirty: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Serialize)]
@@ -262,6 +333,10 @@ impl Assistant {
             install: Mutex::new(None),
             auth: Arc::default(),
             backfill: std::sync::atomic::AtomicBool::new(false),
+            start_gate: Mutex::new(()),
+            choices: Mutex::new(load_choices(&app_data.join("assistant").join(CHOICES))),
+            options: Mutex::new(Value::Null),
+            dirty: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -335,9 +410,10 @@ impl Assistant {
         self.chat.load(Ordering::SeqCst) == chat && self.turn.load(Ordering::SeqCst) == turn
     }
 
-    /// The agent and a session, started if needed. No lock is held while
-    /// the agent starts, so Stop and New chat answer at once.
-    fn ensure_agent(&self, app: &AppHandle, chat: u64, turn: u64) -> Result<(Arc<AcpClient>, Sender<AcpEvent>, String, bool), String> {
+    /// The agent process, started if needed. No lock is held while it
+    /// starts, so Stop and New chat answer at once.
+    fn ensure_client(&self, app: &AppHandle, chat: u64, turn: u64) -> Result<(Arc<AcpClient>, Sender<AcpEvent>, Option<String>), String> {
+        let _gate = self.start_gate.lock().unwrap();
         let existing = {
             let mut slot = self.agent.lock().unwrap();
             if slot.as_ref().is_some_and(|a| a.client.is_closed()) {
@@ -345,39 +421,45 @@ impl Assistant {
             }
             slot.as_ref().map(|a| (a.client.clone(), a.tx.clone(), a.session.clone()))
         };
-        let (client, tx, session) = match existing {
-            Some(x) => x,
-            None => {
-                let node = node().ok_or_else(|| i18n::t!("app.assistant.noNode"))?;
-                let claude = claude().ok_or_else(|| i18n::t!("app.assistant.noClaude"))?;
-                let entry = self.adapter_entry();
-                if !entry.is_file() {
-                    return Err(i18n::t!("app.assistant.noAdapter"));
-                }
-                let workspace = self.dir.join("workspace");
-                std::fs::create_dir_all(&workspace).map_err(|e| e.to_string())?;
-                let mut cmd = Command::new(&node);
-                cmd.arg(&entry)
-                    .current_dir(&workspace)
-                    .env("PATH", path_with(&node))
-                    .env("CLAUDE_CODE_EXECUTABLE", &claude)
-                    .env("MCP_TOOL_TIMEOUT", (CONFIRM_TIMEOUT.as_millis() + 60_000).to_string());
-                let (tx, rx) = mpsc::channel();
-                let client = Arc::new(AcpClient::start(cmd, tx.clone()).map_err(|e| e.to_string())?);
-                Self::forward(app.clone(), rx, self.auth.clone(), chat);
-                *self.starting.lock().unwrap() = Some(client.clone());
-                let init = client.initialize();
-                *self.starting.lock().unwrap() = None;
-                let mut slot = self.agent.lock().unwrap();
-                if !self.current(chat, turn) {
-                    client.kill();
-                    return Err(CANCELLED.into());
-                }
-                init?;
-                *slot = Some(Agent { client: client.clone(), tx: tx.clone(), session: None });
-                (client, tx, None)
-            }
-        };
+        if let Some(x) = existing {
+            return Ok(x);
+        }
+        let node = node().ok_or_else(|| i18n::t!("app.assistant.noNode"))?;
+        let claude = claude().ok_or_else(|| i18n::t!("app.assistant.noClaude"))?;
+        let entry = self.adapter_entry();
+        if !entry.is_file() {
+            return Err(i18n::t!("app.assistant.noAdapter"));
+        }
+        std::fs::create_dir_all(self.workspace()).map_err(|e| e.to_string())?;
+        let mut cmd = Command::new(&node);
+        cmd.arg(&entry)
+            .current_dir(self.workspace())
+            .env("PATH", path_with(&node))
+            .env("CLAUDE_CODE_EXECUTABLE", &claude)
+            .env("MCP_TOOL_TIMEOUT", (CONFIRM_TIMEOUT.as_millis() + 60_000).to_string());
+        let (tx, rx) = mpsc::channel();
+        let client = Arc::new(AcpClient::start(cmd, tx.clone()).map_err(|e| e.to_string())?);
+        Self::forward(app.clone(), rx, self.auth.clone(), chat);
+        *self.starting.lock().unwrap() = Some(client.clone());
+        let init = client.initialize();
+        *self.starting.lock().unwrap() = None;
+        let mut slot = self.agent.lock().unwrap();
+        if !self.current(chat, turn) {
+            client.kill();
+            return Err(CANCELLED.into());
+        }
+        init?;
+        *slot = Some(Agent { client: client.clone(), tx: tx.clone(), session: None });
+        Ok((client, tx, None))
+    }
+
+    fn workspace(&self) -> PathBuf {
+        self.dir.join("workspace")
+    }
+
+    /// The agent and a session, started if needed.
+    fn ensure_agent(&self, app: &AppHandle, chat: u64, turn: u64) -> Result<(Arc<AcpClient>, Sender<AcpEvent>, String, bool), String> {
+        let (client, tx, session) = self.ensure_client(app, chat, turn)?;
         let (session, fresh) = match session {
             Some(s) => (s, false),
             None => {
@@ -397,7 +479,10 @@ impl Assistant {
                     args: vec![mcp::BRIDGE_ARG.into()],
                     env: vec![(mcp::SOCKET_ENV.into(), server.0.display().to_string()), (mcp::TOKEN_ENV.into(), server.1)],
                 };
-                let s = client.new_session(&self.dir.join("workspace"), &stdio, claude_meta())?;
+                let choices = self.choices.lock().unwrap().clone();
+                let (s, options) = client.new_session(&self.workspace(), &stdio, claude_meta(), &choices)?;
+                self.dirty.store(false, Ordering::SeqCst);
+                self.set_options(app, options);
                 let mut slot = self.agent.lock().unwrap();
                 if !self.current(chat, turn) {
                     return Err(CANCELLED.into());
@@ -410,6 +495,74 @@ impl Assistant {
             }
         };
         Ok((client, tx, session, fresh))
+    }
+
+    /// Store the agent's options and tell the window.
+    fn set_options(&self, app: &AppHandle, options: Value) {
+        if !options.is_array() {
+            return;
+        }
+        *self.options.lock().unwrap() = options;
+        emit(app, json!({"type": "options", "options": self.pickers()}));
+    }
+
+    pub fn pickers(&self) -> Vec<Picker> {
+        pickers(&self.options.lock().unwrap(), &self.choices.lock().unwrap())
+    }
+
+    /// The model and effort lists, asking the agent when they are not known
+    /// yet (that starts the agent, not a session).
+    pub fn options(&self, app: &AppHandle) -> Result<Vec<Picker>, String> {
+        if self.options.lock().unwrap().is_array() {
+            return Ok(self.pickers());
+        }
+        let (chat, turn) = (self.chat.load(Ordering::SeqCst), self.turn.load(Ordering::SeqCst));
+        let (client, _, _) = self.ensure_client(app, chat, turn)?;
+        let options = client.session_options(&self.workspace(), claude_meta())?;
+        // The defaults of a new session; the DJ's choices are laid over them.
+        if self.options.lock().unwrap().is_null() {
+            *self.options.lock().unwrap() = options;
+        }
+        Ok(self.pickers())
+    }
+
+    /// Remember a choice; a live session idle now gets it at once, one in a
+    /// turn before the next message.
+    pub fn choose(&self, app: &AppHandle, id: &str, value: &str) -> Result<Vec<Picker>, String> {
+        if !PICKERS.contains(&id) {
+            return Err(format!("unknown option {id}"));
+        }
+        {
+            let mut c = self.choices.lock().unwrap();
+            c.retain(|(k, _)| k != id);
+            c.push((id.to_string(), value.to_string()));
+            // The model first: it decides which efforts there are.
+            c.sort_by_key(|(k, _)| PICKERS.iter().position(|p| p == k));
+            save_choices(&self.dir.join(CHOICES), &c);
+        }
+        let live = self.agent.lock().unwrap().as_ref().and_then(|a| a.session.clone().map(|s| (a.client.clone(), s)));
+        match live {
+            Some((client, session)) if !*self.busy.lock().unwrap() => {
+                let options = client.set_config_option(&session, id, value)?;
+                self.set_options(app, options);
+            }
+            Some(_) => self.dirty.store(true, Ordering::SeqCst),
+            None => {}
+        }
+        Ok(self.pickers())
+    }
+
+    /// Before a turn: the choices made while the last one ran.
+    fn apply_choices(&self, app: &AppHandle, client: &AcpClient, session: &str) {
+        if !self.dirty.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        let choices = self.choices.lock().unwrap().clone();
+        for (id, value) in choices {
+            if let Ok(options) = client.set_config_option(session, &id, &value) {
+                self.set_options(app, options);
+            }
+        }
     }
 
     /// Agent events → the window, tagged with their chat.
@@ -457,6 +610,9 @@ impl Assistant {
                     let lib = lib.0.lock().map_err(|e| e.to_string())?;
                     view_note(&view, &Snapshot::load(&lib)?)
                 };
+                if !fresh {
+                    me.apply_choices(&app, &client, &session);
+                }
                 let pre = fresh.then(|| preamble(i18n::lang()));
                 if !me.current(chat, turn) {
                     return Err(CANCELLED.into());
@@ -671,6 +827,18 @@ pub async fn assistant_send(app: AppHandle, state: tauri::State<'_, Shared>, tex
 }
 
 #[tauri::command]
+pub async fn assistant_options(app: AppHandle, state: tauri::State<'_, Shared>) -> Result<Vec<Picker>, String> {
+    let s = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || s.options(&app)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn assistant_choose(app: AppHandle, state: tauri::State<'_, Shared>, id: String, value: String) -> Result<Vec<Picker>, String> {
+    let s = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || s.choose(&app, &id, &value)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn assistant_cancel(state: tauri::State<'_, Shared>) -> Result<(), String> {
     state.inner().cancel();
     Ok(())
@@ -724,6 +892,32 @@ mod tests {
         assert!(first.starts_with("You are the assistant") && first.ends_with("najdi techno"));
         let next = build_prompt("dál", &note, None);
         assert!(next.starts_with("[Stickwise view]") && !next.contains("You are the assistant"));
+    }
+
+    #[test]
+    fn pickers_show_model_and_effort_only() {
+        let options = json!([
+            {"id": "model", "name": "Model", "type": "select", "currentValue": "default", "options": [
+                {"value": "default", "name": "Default", "description": "Opus 5.5"},
+                {"value": "haiku", "name": "Haiku", "description": ""}]},
+            {"id": "effort", "name": "Effort", "type": "select", "currentValue": "default", "options": [
+                {"group": "g", "name": "Levels", "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]}]},
+            {"id": "mode", "name": "Mode", "type": "select", "currentValue": "auto", "options": [{"value": "bypassPermissions", "name": "Bypass"}]},
+        ]);
+        let p = pickers(&options, &[("model".into(), "haiku".into()), ("effort".into(), "ultra".into())]);
+        assert_eq!(p.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["model", "effort"]);
+        assert_eq!(p[0].current, "haiku");
+        assert_eq!(p[1].current, "default", "a choice the list does not have is not shown");
+        assert_eq!(p[1].options.iter().map(|c| c.value.as_str()).collect::<Vec<_>>(), ["low", "high"]);
+        assert!(pickers(&Value::Null, &[]).is_empty());
+    }
+
+    #[test]
+    fn choices_are_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a/choices.json");
+        save_choices(&path, &[("effort".into(), "high".into()), ("model".into(), "opus".into()), ("mode".into(), "x".into())]);
+        assert_eq!(load_choices(&path), vec![("model".into(), "opus".into()), ("effort".into(), "high".into())]);
     }
 
     #[test]

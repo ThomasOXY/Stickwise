@@ -2,7 +2,7 @@
 // for the DJ. The agent runs in the Rust side (ACP); this only shows it.
 
 import { listen } from "@tauri-apps/api/event";
-import { assistantApi, type AssistantEvent, type AssistantPreview, type AssistantStatus } from "./api";
+import { assistantApi, type AssistantEvent, type AssistantPicker, type AssistantPreview, type AssistantStatus } from "./api";
 import { app } from "./state.svelte";
 
 export type Part =
@@ -30,6 +30,8 @@ class AssistantState {
   phase = $state<"idle" | "connecting" | "working">("idle");
   error = $state<string | null>(null);
   quota = $state<unknown>(null);
+  /** Model and effort lists from the agent (empty until it has started once). */
+  pickers = $state<AssistantPicker[]>([]);
   /** The set open in the Mix studio and its selected transition. */
   studioSetId = $state<number | null>(null);
   studioTransition = $state<number | null>(null);
@@ -62,6 +64,23 @@ class AssistantState {
     try {
       this.status = await assistantApi.status();
       this.chat = Math.max(this.chat, this.status.chat);
+      if (this.ready && this.pickers.length === 0) this.loadPickers();
+    } catch (e) {
+      this.error = String(e);
+    }
+  }
+
+  async loadPickers() {
+    try {
+      this.pickers = await assistantApi.options();
+    } catch {
+      // The lists come with the first message instead.
+    }
+  }
+
+  async choose(id: string, value: string) {
+    try {
+      this.pickers = await assistantApi.choose(id, value);
     } catch (e) {
       this.error = String(e);
     }
@@ -140,6 +159,9 @@ class AssistantState {
         break;
       case "auth":
         if (this.status) this.status.auth = ev.status;
+        break;
+      case "options":
+        this.pickers = ev.options;
         break;
       case "installed":
         this.refresh();

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Ban, Check, CircleCheck, CircleX, LoaderCircle, MessageSquarePlus, Send, Sparkles, Square, Wrench, X } from "@lucide/svelte";
+  import { Ban, Check, ChevronDown, CircleCheck, CircleX, LoaderCircle, MessageSquarePlus, Send, Sparkles, Square, Wrench, X } from "@lucide/svelte";
   import { tick } from "svelte";
   import type { AssistantPreview } from "./api";
   import { assistant, toolLabel, type Part } from "./assistant.svelte";
@@ -148,7 +148,16 @@
   <div class="grip" onpointerdown={startDrag}></div>
   <header data-tauri-drag-region>
     <span class="ttl"><Sparkles size={14} /> {t("assistant.title")}</span>
-    <span class="agent dim">Claude</span>
+    {#if assistant.pickers.length === 0}<span class="agent dim">Claude</span>{/if}
+    {#each assistant.pickers as pk (pk.id)}
+      {@const cur = pk.options.find((o) => o.value === pk.current)}
+      <label class="pick" title="{pk.name}{cur?.description ? ` · ${cur.description}` : ''}">
+        <select value={pk.current} onchange={(e) => assistant.choose(pk.id, (e.target as HTMLSelectElement).value)} aria-label={pk.name}>
+          {#each pk.options as o (o.value)}<option value={o.value} title={o.description}>{o.name || o.value}</option>{/each}
+        </select>
+        <ChevronDown size={11} />
+      </label>
+    {/each}
     <span class="spacer"></span>
     <button class="btn ghost icon" title={t("assistant.newChat")} onclick={() => assistant.reset()} disabled={assistant.messages.length === 0}>
       <MessageSquarePlus size={15} />
@@ -274,6 +283,37 @@
   }
   .spacer {
     flex: 1;
+  }
+  .pick {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .pick select {
+    appearance: none;
+    max-width: 120px;
+    height: 24px;
+    padding: 0 18px 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface-2);
+    color: var(--text-2);
+    font: inherit;
+    font-size: 11px;
+    text-overflow: ellipsis;
+  }
+  .pick select:hover,
+  .pick select:focus {
+    outline: none;
+    border-color: var(--accent);
+    color: var(--text);
+  }
+  .pick :global(svg) {
+    position: absolute;
+    right: 5px;
+    pointer-events: none;
+    color: var(--text-3);
   }
   .dim {
     color: var(--text-3);

@@ -118,6 +118,8 @@ fn main() {
             assistant::manager::assistant_status,
             assistant::manager::assistant_install,
             assistant::manager::assistant_send,
+            assistant::manager::assistant_options,
+            assistant::manager::assistant_choose,
             assistant::manager::assistant_cancel,
             assistant::manager::assistant_reset,
             assistant::manager::assistant_confirm,

@@ -243,17 +243,39 @@ impl AcpClient {
         )
     }
 
-    pub fn new_session(&self, cwd: &Path, mcp: &McpStdio, meta: Value) -> Result<String, String> {
+    /// Start a session with these config choices (`model`, `effort`, …;
+    /// the agent skips any it refuses). Returns its id and config options.
+    pub fn new_session(&self, cwd: &Path, mcp: &McpStdio, meta: Value, config: &[(String, String)]) -> Result<(String, Value), String> {
         let env: Vec<Value> = mcp.env.iter().map(|(k, v)| json!({"name": k, "value": v})).collect();
         let mut params = json!({
             "cwd": cwd,
             "mcpServers": [{"name": mcp.name, "command": mcp.command, "args": mcp.args, "env": env}],
         });
+        if !config.is_empty() {
+            params["configOptions"] = config.iter().map(|(k, v)| json!({"configId": k, "value": v})).collect();
+        }
         if !meta.is_null() {
             params["_meta"] = meta;
         }
         let r = self.request("session/new", params, Some(SETUP_TIMEOUT))?;
-        r.get("sessionId").and_then(Value::as_str).map(str::to_string).ok_or_else(|| "session/new: no session id".into())
+        let id = r.get("sessionId").and_then(Value::as_str).map(str::to_string).ok_or_else(|| "session/new: no session id".to_string())?;
+        Ok((id, r.get("configOptions").cloned().unwrap_or(Value::Null)))
+    }
+
+    /// The config options a new session would have, without starting one.
+    pub fn session_options(&self, cwd: &Path, meta: Value) -> Result<Value, String> {
+        let mut params = json!({"cwd": cwd});
+        if !meta.is_null() {
+            params["_meta"] = meta;
+        }
+        let r = self.request("session/options", params, Some(SETUP_TIMEOUT))?;
+        Ok(r.get("configOptions").cloned().unwrap_or(Value::Null))
+    }
+
+    /// Change a config option of a live session; returns all its options.
+    pub fn set_config_option(&self, session: &str, id: &str, value: &str) -> Result<Value, String> {
+        let r = self.request("session/set_config_option", json!({"sessionId": session, "configId": id, "value": value}), Some(SETUP_TIMEOUT))?;
+        Ok(r.get("configOptions").cloned().unwrap_or(Value::Null))
     }
 
     /// One turn; blocks until the agent ends it. Returns the stop reason.
@@ -342,6 +364,7 @@ mod tests {
             let new = fake.recv();
             assert_eq!(new["params"]["mcpServers"][0]["env"][0]["name"], "K");
             assert_eq!(new["params"]["_meta"]["claudeCode"]["options"]["tools"], json!([]));
+            assert_eq!(new["params"]["configOptions"], json!([{"configId": "model", "value": "haiku"}]));
             fake.reply(&new, json!({"sessionId": "s1"}));
             let prompt = fake.recv();
             assert_eq!(prompt["params"]["prompt"][0]["text"], "find techno");
@@ -360,7 +383,7 @@ mod tests {
         });
         client.initialize().unwrap();
         let mcp = McpStdio { name: "stickwise".into(), command: "/x".into(), args: vec![], env: vec![("K".into(), "V".into())] };
-        let s = client.new_session(Path::new("/tmp"), &mcp, json!({"claudeCode": {"options": {"tools": []}}})).unwrap();
+        let (s, _) = client.new_session(Path::new("/tmp"), &mcp, json!({"claudeCode": {"options": {"tools": []}}}), &[("model".into(), "haiku".into())]).unwrap();
         assert_eq!(client.prompt(&s, "find techno").unwrap(), "end_turn");
         agent.join().unwrap();
         let got: Vec<AcpEvent> = events.try_iter().take(5).collect();

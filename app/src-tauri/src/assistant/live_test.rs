@@ -87,7 +87,9 @@ fn live_claude() {
         args: vec![mcp::BRIDGE_ARG.into()],
         env: vec![(mcp::SOCKET_ENV.into(), server.socket.display().to_string()), (mcp::TOKEN_ENV.into(), server.token.clone())],
     };
-    let session = client.new_session(&work, &stdio, claude_meta()).unwrap();
+    let (session, options) = client.new_session(&work, &stdio, claude_meta(), &[("model".into(), "haiku".into())]).unwrap();
+    let p = super::manager::pickers(&options, &[]);
+    assert_eq!(p[0].current, "haiku", "the chosen model is set: {p:?}");
     let note = view_note(&ViewContext::default(), &Snapshot::load(&lib.lock().unwrap()).unwrap());
     let ask = |text: &str, first: bool| -> (String, Vec<AcpEvent>) {
         let pre = first.then(|| preamble("en"));
