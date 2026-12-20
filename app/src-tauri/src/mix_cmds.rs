@@ -1,0 +1,346 @@
+//! Set Mix commands: build a set's mix from the library (stored transitions,
+//! else generated from the planner's) and play it through the mix engine.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Mutex;
+
+use analysis::set_planner::{Curve, Level, Params, Transition, plan_in_order};
+use mix_engine::doc::{Issue, MixDoc, MixTrack, MixTransition, TempoMode, validate};
+use mix_engine::player::{Player, PlayerEvent};
+use mix_engine::technique::from_plan;
+use mix_engine::timeline::{Timeline, beat_map};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::commands::{CmdResult, blocking, read_anlz};
+use crate::library_cmds::{edited_beats, lib, plan_track};
+
+/// The player of the set being listened to, if any.
+#[derive(Default)]
+pub struct MixState(pub Mutex<Option<(i64, Player)>>);
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SegmentDto {
+    pub track: usize,
+    pub set_start: f64,
+    pub set_end: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineDto {
+    pub segments: Vec<SegmentDto>,
+    pub transitions: Vec<(f64, f64)>,
+    pub total: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MixLoadDto {
+    pub doc: MixDoc,
+    pub timeline: TimelineDto,
+    pub issues: Vec<Issue>,
+    /// Titles of tracks whose file is gone; the set plays without them.
+    pub missing: Vec<String>,
+}
+
+/// A set ready to play, and the generated transitions to store.
+pub struct Assembled {
+    pub doc: MixDoc,
+    pub issues: Vec<Issue>,
+    pub new: Vec<(i64, i64, String)>,
+}
+
+/// Put the set together: for each neighbouring pair the stored transition,
+/// else the planner's turned into curves (spec 6.1/6.2). `planned[k]` is the
+/// planner's transition from `tracks[k]` to `tracks[k + 1]`.
+pub fn assemble(
+    tracks: Vec<MixTrack>,
+    planned: &[Transition],
+    stored: &dyn Fn(i64, i64) -> Option<(String, bool)>,
+) -> Assembled {
+    let mut transitions = Vec::new();
+    let mut new = Vec::new();
+    let mut set_bpm = tracks.first().map_or(0.0, |t| t.bpm);
+    for k in 0..tracks.len().saturating_sub(1) {
+        let (a, b) = (&tracks[k], &tracks[k + 1]);
+        let kept = stored(a.id, b.id).and_then(|(body, _)| serde_json::from_str::<MixTransition>(&body).ok());
+        let t = match kept {
+            Some(t) => t,
+            None => {
+                let Some(p) = planned.get(k) else { break };
+                let t = from_plan(p, &beat_map(a), &beat_map(b), set_bpm, b.bpm);
+                new.push((a.id, b.id, serde_json::to_string(&t).unwrap_or_default()));
+                t
+            }
+        };
+        if t.tempo_mode == TempoMode::Native && b.bpm > 0.0 {
+            set_bpm = b.bpm;
+        }
+        transitions.push(t);
+    }
+    let mut doc = MixDoc { tracks, transitions };
+    let issues = validate(&mut doc);
+    Assembled { doc, issues, new }
+}
+
+fn timeline_dto(doc: &MixDoc) -> TimelineDto {
+    let tl = Timeline::build(doc);
+    TimelineDto {
+        segments: tl
+            .segments
+            .iter()
+            .map(|s| SegmentDto { track: s.track, set_start: s.set_start, set_end: s.set_end })
+            .collect(),
+        transitions: tl.transitions.clone(),
+        total: tl.total,
+    }
+}
+
+fn lufs_key(t: &library::Track) -> String {
+    let mtime = std::fs::metadata(&t.path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    format!("lufs:{}:{mtime}", t.id)
+}
+
+/// Beats of a track: the DJ's grid, else the analysis.
+fn track_beats(app: &AppHandle, t: &library::Track) -> Vec<(u32, u16)> {
+    if let Some(b) = edited_beats(app, t) {
+        return b;
+    }
+    if t.anlz.is_empty() {
+        return Vec::new();
+    }
+    read_anlz(Path::new(&t.anlz))
+        .and_then(|d| d.beat_grid())
+        .and_then(|g| g.ok())
+        .map(|g| g.beats.iter().map(|b| (b.time_ms, b.beat_number)).collect())
+        .unwrap_or_default()
+}
+
+/// The set's mix from the library; stores newly generated transitions and
+/// forgets those of pairs that are no longer neighbours.
+fn build(app: &AppHandle, set_id: i64) -> CmdResult<(MixDoc, Vec<Issue>, Vec<String>)> {
+    let (lists, tracks) = lib(app, |l| Ok((l.playlists()?, l.tracks()?)))?;
+    let set = lists.iter().find(|p| p.id == set_id).ok_or_else(|| i18n::t!("app.mix.noSet"))?;
+    let by_id: std::collections::HashMap<i64, &library::Track> = tracks.iter().map(|t| (t.id, t)).collect();
+    let mut seen = HashSet::new();
+    let mut missing = Vec::new();
+    let mut present = Vec::new();
+    for id in &set.track_ids {
+        let Some(t) = by_id.get(id) else { continue };
+        if !seen.insert(*id) {
+            continue;
+        }
+        if Path::new(&t.path).is_file() {
+            present.push(*t);
+        } else {
+            missing.push(if t.title.is_empty() { t.path.clone() } else { t.title.clone() });
+        }
+    }
+    if present.len() < 2 {
+        return Err(i18n::t!("app.library.setTooSmall"));
+    }
+    let pool: Vec<_> = present.iter().map(|t| plan_track(app, t)).collect();
+    let plan = plan_in_order(&pool, &Params { minutes: 0.0, level: Level::Advanced, curve: Curve::PeakTime });
+    let gains: Vec<f32> = present
+        .iter()
+        .map(|t| {
+            lib(app, |l| l.meta(&lufs_key(t)))
+                .ok()
+                .flatten()
+                .and_then(|v| v.parse::<f32>().ok())
+                .map_or(0.0, mix_engine::loudness::gain_for)
+        })
+        .collect();
+    let mtracks: Vec<MixTrack> = present
+        .iter()
+        .zip(gains)
+        .map(|(t, gain_db)| MixTrack {
+            id: t.id,
+            title: t.title.clone(),
+            path: t.path.clone(),
+            bpm: t.bpm,
+            beats: track_beats(app, t),
+            duration: t.duration,
+            gain_db,
+            start_beat: 0.0,
+        })
+        .collect();
+    let stored = |from: i64, to: i64| lib(app, |l| l.set_transition(set_id, from, to)).ok().flatten();
+    let a = assemble(mtracks, &plan.transitions, &stored);
+    let pairs: Vec<(i64, i64)> = a.doc.tracks.windows(2).map(|w| (w[0].id, w[1].id)).collect();
+    lib(app, |l| {
+        for (from, to, body) in &a.new {
+            l.save_set_transition(set_id, *from, *to, body, false)?;
+        }
+        l.prune_set_transitions(set_id, &pairs)?;
+        Ok(())
+    })?;
+    measure_levels(app.clone(), set_id, present.iter().map(|t| (*t).clone()).collect());
+    Ok((a.doc, a.issues, missing))
+}
+
+/// Measure the loudness of tracks not measured yet, in the background; when
+/// any were, the UI is told to load the mix again (it then plays level-matched).
+fn measure_levels(app: AppHandle, set_id: i64, tracks: Vec<library::Track>) {
+    let todo: Vec<_> = tracks
+        .into_iter()
+        .filter(|t| lib(&app, |l| l.meta(&lufs_key(t))).ok().flatten().is_none())
+        .collect();
+    if todo.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        for t in &todo {
+            if let Ok(lufs) = mix_engine::loudness::integrated_lufs(Path::new(&t.path)) {
+                let _ = lib(&app, |l| l.set_meta(&lufs_key(t), &format!("{lufs:.2}")));
+            }
+        }
+        let _ = app.emit("mix:levels", set_id);
+    });
+}
+
+#[tauri::command]
+pub async fn mix_load(app: AppHandle, set_id: i64) -> CmdResult<MixLoadDto> {
+    blocking(move || {
+        let (doc, issues, missing) = build(&app, set_id)?;
+        let state = app.state::<MixState>();
+        if let Some((id, player)) = state.0.lock().map_err(crate::commands::err)?.as_ref()
+            && *id == set_id
+        {
+            player.update_doc(doc.clone());
+        }
+        Ok(MixLoadDto { timeline: timeline_dto(&doc), doc, issues, missing })
+    })
+    .await
+}
+
+fn emitter(app: AppHandle) -> impl Fn(PlayerEvent) + Send + 'static {
+    move |e| match e {
+        PlayerEvent::Position { secs } => {
+            let _ = app.emit("mix:position", secs);
+        }
+        PlayerEvent::Ended => {
+            let _ = app.emit("mix:ended", ());
+        }
+        PlayerEvent::Error(message) => {
+            let _ = app.emit("mix:error", message);
+        }
+        PlayerEvent::Underrun { count } => eprintln!("set mix: {count} underruns"),
+    }
+}
+
+#[tauri::command]
+pub async fn mix_play(app: AppHandle, set_id: i64, from_secs: f64) -> CmdResult<()> {
+    blocking(move || {
+        let state = app.state::<MixState>();
+        let mut slot = state.0.lock().map_err(crate::commands::err)?;
+        if !matches!(slot.as_ref(), Some((id, _)) if *id == set_id) {
+            *slot = None; // stops the old one
+            let (doc, _, _) = build(&app, set_id)?;
+            let player = Player::start(doc, emitter(app.clone())).map_err(|e| e.to_string())?;
+            *slot = Some((set_id, player));
+        }
+        if let Some((_, p)) = slot.as_ref() {
+            p.seek(from_secs);
+            p.play();
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn mix_pause(state: State<MixState>) -> CmdResult<()> {
+    if let Some((_, p)) = state.0.lock().map_err(crate::commands::err)?.as_ref() {
+        p.pause();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn mix_seek(state: State<MixState>, secs: f64) -> CmdResult<()> {
+    if let Some((_, p)) = state.0.lock().map_err(crate::commands::err)?.as_ref() {
+        p.seek(secs);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn mix_stop(state: State<MixState>) -> CmdResult<()> {
+    state.0.lock().map_err(crate::commands::err)?.take();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use analysis::set_planner::{Mark, Technique};
+
+    fn track(id: i64, bpm: f64) -> MixTrack {
+        let period = 60_000.0 / bpm;
+        MixTrack {
+            id,
+            title: format!("T{id}"),
+            path: format!("/m/{id}.wav"),
+            bpm,
+            beats: (0..600).map(|k| ((k as f64 * period) as u32, (k % 4 + 1) as u16)).collect(),
+            duration: 300.0,
+            ..Default::default()
+        }
+    }
+
+    fn planned(technique: Technique) -> Transition {
+        Transition {
+            from: 0,
+            to: 0,
+            key_relation: "same",
+            key_ok: true,
+            pitch_percent: 0.0,
+            tempo_ok: true,
+            bars: 16,
+            start_at_ms: 200_000,
+            cue_in_ms: 0,
+            energy_step: 0.0,
+            technique,
+            a_marks: vec![Mark { time_ms: 200_000, label: "x".into() }],
+            b_marks: vec![],
+            tips: vec![],
+            cost: 0.0,
+        }
+    }
+
+    #[test]
+    fn keeps_stored_and_generates_the_rest() {
+        let mut edited = planned(Technique::LongBlend);
+        edited.bars = 8;
+        let mine = MixTransition { technique: "echo-out".into(), start_at_beat: 300.0, edited: true, ..Default::default() };
+        let body = serde_json::to_string(&mine).unwrap();
+        let stored = move |from: i64, to: i64| (from == 1 && to == 2).then(|| (body.clone(), true));
+        let a = assemble(
+            vec![track(1, 124.0), track(2, 125.0), track(3, 140.0)],
+            &[planned(Technique::LongBlend), planned(Technique::LongBlend)],
+            &stored,
+        );
+        assert_eq!(a.doc.transitions.len(), 2);
+        assert_eq!(a.doc.transitions[0], mine);
+        // 124 → 140 is more than 8 BPM: own tempo, echo out.
+        assert_eq!(a.doc.transitions[1].tempo_mode, TempoMode::Native);
+        assert_eq!(a.new.len(), 1);
+        assert_eq!((a.new[0].0, a.new[0].1), (2, 3));
+    }
+
+    #[test]
+    fn a_broken_stored_body_is_regenerated() {
+        let stored = |_: i64, _: i64| Some(("not json".to_string(), true));
+        let a = assemble(vec![track(1, 124.0), track(2, 124.0)], &[planned(Technique::LongBlend)], &stored);
+        assert_eq!(a.doc.transitions[0].technique, "long-blend");
+        assert_eq!(a.new.len(), 1);
+    }
+}

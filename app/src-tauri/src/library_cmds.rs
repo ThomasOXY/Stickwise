@@ -264,7 +264,7 @@ fn edited_grid(app: &AppHandle, id: i64) -> Option<analysis::grid::Grid> {
 }
 
 /// Beats of an edited grid over the whole track.
-fn edited_beats(app: &AppHandle, t: &library::Track) -> Option<Vec<(u32, u16)>> {
+pub(crate) fn edited_beats(app: &AppHandle, t: &library::Track) -> Option<Vec<(u32, u16)>> {
     let g = edited_grid(app, t.id)?;
     Some(g.beats(track_ms(t)))
 }
@@ -1218,7 +1218,7 @@ pub struct SetPlanDto {
 }
 
 /// What the planner needs about one library track.
-fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_planner::PlanTrack {
+pub(crate) fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_planner::PlanTrack {
     use analysis::smart_cue::{Kind, bands_from_color, bands_from_three_band};
     use pioneer_formats::anlz::tag;
     let duration_ms = (t.duration * 1000.0) as u32;

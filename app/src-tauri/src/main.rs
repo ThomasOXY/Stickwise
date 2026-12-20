@@ -7,6 +7,7 @@ mod dto;
 mod edits;
 mod jobs;
 mod library_cmds;
+mod mix_cmds;
 mod peer;
 mod player_cmds;
 mod prefs;
@@ -40,6 +41,7 @@ fn main() {
             app.manage(commands::VerifyCache::load(dir.join("verify-cache.json")));
             let lib = library::Library::open(&dir.join("library.sqlite"))?;
             app.manage(library_cmds::LibState(std::sync::Mutex::new(lib)));
+            app.manage(mix_cmds::MixState::default());
             app.manage(peer::start_node(app.handle(), dir.join("peer")));
             app.manage(sidecar::Sidecar::new(dir, app.path().resource_dir().ok()));
             peer::start_fingerprints(app.handle().clone());
@@ -98,6 +100,11 @@ fn main() {
             library_cmds::sync_start,
             library_cmds::engine_status,
             library_cmds::plan_set,
+            mix_cmds::mix_load,
+            mix_cmds::mix_play,
+            mix_cmds::mix_pause,
+            mix_cmds::mix_seek,
+            mix_cmds::mix_stop,
             library_cmds::apply_set_plan,
             library_cmds::set_cue_backups,
             library_cmds::restore_set_cues,

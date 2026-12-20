@@ -190,6 +190,9 @@
       "mirrorCancelled": "Zrcadlení zrušeno, nic se nezměnilo.",
       "mirrorStopped": "Zrcadlení zastaveno.",
       "mirrorFailed": "Zrcadlení s {name} se nepovedlo: {error}"
+    },
+    "mix": {
+      "noSet": "Set nebyl nalezen."
     }
   },
   "en": {
@@ -369,6 +372,9 @@
       "mirrorCancelled": "Mirroring cancelled, nothing changed.",
       "mirrorStopped": "Mirroring stopped.",
       "mirrorFailed": "Mirroring with {name} failed: {error}"
+    },
+    "mix": {
+      "noSet": "Set not found."
     }
   },
   "de": {
@@ -548,6 +554,9 @@
       "mirrorCancelled": "Spiegeln abgebrochen, nichts wurde geändert.",
       "mirrorStopped": "Spiegeln gestoppt.",
       "mirrorFailed": "Spiegeln mit {name} fehlgeschlagen: {error}"
+    },
+    "mix": {
+      "noSet": "Set nicht gefunden."
     }
   }
 }
