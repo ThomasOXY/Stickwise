@@ -55,6 +55,11 @@ impl BeatMap {
     /// Time (ms) of a beat position; linear between beats, the first and
     /// last beat periods extended outside them. Never below 0.
     pub fn ms_at(&self, beat: f64) -> f64 {
+        self.ms_extended(beat).max(0.0)
+    }
+
+    /// [`BeatMap::ms_at`] without clamping at 0 (before the file starts).
+    fn ms_extended(&self, beat: f64) -> f64 {
         let i = beat + self.first_downbeat as f64;
         let n = self.beats_ms.len();
         let ms = if i <= 0.0 {
@@ -66,7 +71,7 @@ impl BeatMap {
             let f = i - k as f64;
             self.beats_ms[k] + f * (self.beats_ms[k + 1] - self.beats_ms[k])
         };
-        ms.max(0.0)
+        ms
     }
 
     /// Beat position of a time (ms), the inverse of [`BeatMap::ms_at`].
@@ -81,6 +86,14 @@ impl BeatMap {
             k as f64 + (ms - self.beats_ms[k]) / (self.beats_ms[k + 1] - self.beats_ms[k])
         };
         i - self.first_downbeat as f64
+    }
+
+    /// Average tempo over the `span` beats around a beat position: steadier
+    /// than one beat when beat times are whole milliseconds.
+    pub fn bpm_around(&self, beat: f64, span: f64) -> f64 {
+        let a = self.ms_extended(beat - span / 2.0);
+        let b = self.ms_extended(beat + span / 2.0);
+        if b > a { 60_000.0 * span / (b - a) } else { FALLBACK_BPM }
     }
 
     /// Tempo at a beat position.

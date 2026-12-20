@@ -9,6 +9,9 @@
 use crate::beats::{BeatMap, FALLBACK_BPM};
 use crate::doc::{MixDoc, MixTrack, TempoMode};
 
+/// Beats the tempo at a transition is averaged over.
+const GRID_SPAN: f64 = 16.0;
+
 /// One track's stretch of the set (seconds).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Segment {
@@ -61,7 +64,9 @@ impl Timeline {
             return Timeline { segments, transitions, total: 0.0, set_bpm };
         };
         let maps: Vec<BeatMap> = doc.tracks.iter().map(beat_map).collect();
-        let mut bpm = if has_tempo(first) { first.bpm } else { FALLBACK_BPM };
+        // Tempo where it matters, from the grid (dynamic grids drift from the tag).
+        let tempo = |k: usize, beat: f64| maps[k].bpm_around(beat, GRID_SPAN);
+        let mut bpm = if has_tempo(first) { tempo(0, first.start_beat) } else { FALLBACK_BPM };
         set_bpm.push(bpm);
         segments.push(Segment {
             track: 0,
@@ -78,16 +83,21 @@ impl Timeline {
             let end = a.set_time(maps[k].ms_at(tr.start_at_beat + tr.length_beats()) / 1000.0).max(start);
             segments[k].set_end = end;
             transitions.push((start, end));
+            // The set runs at what A plays at when B comes in.
+            if has_tempo(&doc.tracks[k]) {
+                bpm = tempo(k, tr.start_at_beat) * a.ratio;
+            }
             let b = &doc.tracks[k + 1];
             let ratio = if !has_tempo(b) {
                 1.0
             } else {
+                let own = tempo(k + 1, tr.cue_in_beat);
                 match tr.tempo_mode {
                     TempoMode::Native => {
-                        bpm = b.bpm;
+                        bpm = own;
                         1.0
                     }
-                    TempoMode::Hold | TempoMode::Ramp => bpm / b.bpm,
+                    TempoMode::Hold | TempoMode::Ramp => bpm / own,
                 }
             };
             set_bpm.push(bpm);
@@ -163,14 +173,15 @@ mod tests {
         let tl = Timeline::build(&doc);
         // Beat 128 at 120 BPM = 64 s; 64 beats more = 32 s.
         assert_eq!(tl.transitions, vec![(64.0, 96.0)]);
-        assert!((tl.segments[1].ratio - 120.0 / 124.0).abs() < 1e-12);
+        // Beat times are whole ms, as in rekordbox: the grid tempo is that close.
+        assert!((tl.segments[1].ratio - 120.0 / 124.0).abs() < 2e-4);
         assert_eq!(tl.segments[1].set_start, 64.0);
         assert_eq!(tl.segments[0].set_end, 96.0);
-        assert!((tl.total - (64.0 + 300.0 * 124.0 / 120.0)).abs() < 1e-9);
+        assert!((tl.total - (64.0 + 300.0 * 124.0 / 120.0)).abs() < 0.1);
         let active = tl.active_at(80.0);
         assert_eq!(active.len(), 2);
         // B plays slower (120 of its 124 BPM): 16 s of set = 16 × 120/124 s of B.
-        assert!((active[1].1 - 16.0 * 120.0 / 124.0).abs() < 1e-9);
+        assert!((active[1].1 - 16.0 * 120.0 / 124.0).abs() < 1e-2);
         assert_eq!(tl.active_at(100.0).len(), 1);
     }
 
@@ -181,7 +192,9 @@ mod tests {
             transitions: vec![blend(256.0, 64.0, TempoMode::Hold), blend(256.0, 16.0, TempoMode::Native)],
         };
         let tl = Timeline::build(&doc);
-        assert_eq!(tl.set_bpm, vec![124.0, 124.0, 140.0]);
+        for (got, want) in tl.set_bpm.iter().zip([124.0, 124.0, 140.0]) {
+            assert!((got - want).abs() < 0.1, "{:?}", tl.set_bpm);
+        }
         assert_eq!(tl.segments[2].ratio, 1.0);
         // Track 2 runs at 124 (stretched), so its transition comes later in set time.
         let (s, e) = tl.transitions[1];
@@ -203,12 +216,31 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_grid_ratio() {
+        // B's grid: 64 beats at 124, then 126 — its tag says 124.
+        let mut b = track(124.0, 300.0);
+        let mut t = 0.0;
+        b.beats = (0..500u32)
+            .map(|k| {
+                let ms = t;
+                t += 60_000.0 / if k < 64 { 124.0 } else { 126.0 };
+                (ms as u32, (k % 4 + 1) as u16)
+            })
+            .collect();
+        let mut tr = blend(256.0, 64.0, TempoMode::Hold);
+        tr.cue_in_beat = 80.0;
+        let doc = MixDoc { tracks: vec![track(128.0, 300.0), b], transitions: vec![tr] };
+        let tl = Timeline::build(&doc);
+        assert!((tl.segments[1].ratio - 128.0 / 126.0).abs() < 2e-4, "{}", tl.segments[1].ratio);
+    }
+
+    #[test]
     fn stretch_over_six_percent_still_plays() {
         let mut doc = MixDoc {
             tracks: vec![track(120.0, 300.0), track(128.0, 300.0)],
             transitions: vec![blend(256.0, 64.0, TempoMode::Hold)],
         };
         assert!(validate(&mut doc).iter().any(|i| matches!(i, Issue::StretchHigh { .. })));
-        assert_eq!(Timeline::build(&doc).segments[1].ratio, 0.9375);
+        assert!((Timeline::build(&doc).segments[1].ratio - 0.9375).abs() < 1e-3);
     }
 }
