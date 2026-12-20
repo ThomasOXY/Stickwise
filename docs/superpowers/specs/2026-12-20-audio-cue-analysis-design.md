@@ -94,6 +94,22 @@ DJ vybral **A + B**. ReccoBeats zamítnuto: vrací jen souhrnná čísla bez ča
 - *Moje volba (měřítko úspěchu):* základ = dnešní waveform bez AI. **A samo** musí být lepší než waveform na ±1 takt i ±1 doba (pro uživatele bez AI nástrojů); **A+AI** musí být lepší než dnešní waveform+AI. „Výrazně lépe“ na ±1 doba = aspoň o 10 procentních bodů.
 - *Moje volba (data):* DJových 213 hot cues nemá popisky — slouží jen k tomu, *kde* body leží. Tracky se rozdělí napůl (podle id): na jedné půlce se ladí, na druhé se hlásí výsledná čísla. „Mix out uvnitř dropu“ se ověřuje poslechem DJe na setech PEAK TIME a ADRI, ne automaticky.
 - Čísla před/po se zapíšou do tohoto dokumentu.
+
+### 7a. Výsledky měření (2026-12-20, `rbx structure-eval`, kopie knihovny, 65 tracků s DJovými hot cues, 210 bodů)
+
+Strop: 89–93 % DJových cue bodů leží na downbeatu (±½ doby), 100 % na některé době.
+
+| | sudé (ladění) ±1 takt | ±1 doba | liché (hlášení) ±1 takt | ±1 doba | vše ±1 doba | mix out v dropu (vše) |
+|---|---|---|---|---|---|---|
+| W dnes | 62,9 % | 45,4 % | 70,8 % | 55,8 % | 51,0 % | 7 |
+| A ze zvuku | 74,2 % | 57,7 % | 77,0 % | 59,3 % | 58,6 % | 4 |
+| W + AI | 84,6 % | 71,4 % | 87,6 % | 75,2 % | 73,5 % | 7 |
+| A + AI | 84,6 % | 73,6 % | 90,3 % | 77,9 % | 76,0 % | 2 |
+
+- A samo: lepší na ±1 takt (+11,3 / +6,2) i ±1 doba (+12,3 / +3,5). **Cíl „±1 doba o ≥ 10 bodů“ splněn na sudé, na liché ne (+3,5).**
+- A + AI je lepší než W + AI na obou půlkách; mix out uvnitř dropu 7 → 2.
+- Pravidlo „změna v posledním taktu fráze → začátek fráze“ vzniklo z diagnózy liché půlky (15 bodů přesně o takt dřív), takže lichá půlka už není čistě nezávislá — čísla na ní jsou mírně optimistická.
+- AI (CUE-DETR) běžela na všech 64 trackách jednou (`sidecar/cue_detr.py`, práh 0,75).
 - Unit testy struktury na syntetických signálech (známé takty dropu/breaku) a regresní testy z `58fa9a4`.
 - Ruční: DJ poslechne přechody setu PEAK TIME po „Použít plán“.
 

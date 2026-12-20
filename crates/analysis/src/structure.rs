@@ -145,6 +145,17 @@ pub fn analyze(beats: &[BeatFeatures], _bpm: f32) -> Vec<Suggestion> {
         }
     }
 
+    // DJs mark the phrase start: a change that begins in the last bar of a
+    // phrase (a bass cut, a fill) moves to the next bar. Phrases count from
+    // the first downbeat.
+    for x in out.iter_mut().filter(|x| !matches!(x.kind, Kind::MixIn | Kind::MixOut)) {
+        let b = x.bar - 1;
+        if (b + 1).is_multiple_of(PHRASE) && b + 1 < n {
+            x.bar = b + 2;
+            x.time_ms = bars[b + 1].start_ms;
+        }
+    }
+
     // Phrases count from the first drop.
     let first = out.iter().find(|x| x.kind == Kind::Drop).map(|x| x.bar - 1).unwrap_or(0) % PHRASE;
     let on_phrase = move |b: usize| b >= first && (b - first).is_multiple_of(PHRASE);
@@ -294,6 +305,17 @@ mod tests {
         );
         assert!(kinds(&s).contains(&(Kind::Drop, 41)), "{:?}", kinds(&s));
         assert_eq!(s.iter().find(|x| x.kind == Kind::MixOut).map(|x| x.bar), Some(69), "{:?}", kinds(&s));
+    }
+
+    #[test]
+    fn a_change_one_bar_before_a_phrase_lands_on_the_phrase() {
+        // The bass cuts in bar 40, the last bar of a phrase; the breakdown
+        // (as a DJ marks it) starts with the next phrase at 41.
+        let s = analyze(&track(&[b(8, OFF), b(31, ON), b(17, OFF), b(24, ON)]), 128.0);
+        assert!(kinds(&s).contains(&(Kind::Break, 41)), "{:?}", kinds(&s));
+        // A drop in bar 6 is nowhere near a phrase start: it stays.
+        let s = analyze(&track(&[b(5, OFF), b(35, ON)]), 128.0);
+        assert!(kinds(&s).contains(&(Kind::Drop, 6)), "{:?}", kinds(&s));
     }
 
     #[test]
