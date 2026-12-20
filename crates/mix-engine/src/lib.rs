@@ -8,6 +8,7 @@
 pub mod beats;
 pub mod decode;
 pub mod doc;
+pub mod dsp;
 pub mod technique;
 
 /// What can go wrong opening, decoding or playing audio.
