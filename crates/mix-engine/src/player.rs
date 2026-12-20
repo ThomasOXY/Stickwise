@@ -167,7 +167,9 @@ impl Pump {
                 self.shared.finished.store(true, Ordering::Release);
                 break;
             }
-            self.ring.push_partial_slice(&self.chunk[..n * 2]);
+            // There is room for a whole chunk (checked above).
+            let (_, rest) = self.ring.push_partial_slice(&self.chunk[..n * 2]);
+            debug_assert!(rest.is_empty());
             worked = true;
         }
         worked

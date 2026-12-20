@@ -138,17 +138,16 @@ impl Renderer {
     /// outgoing track of the transition concerned.
     fn deck_state(&self, segment: usize, t: f64) -> DeckState {
         let k = self.timeline.segments[segment].track;
-        if k > 0 {
-            if let Some(&(_, end)) = self.timeline.transitions.get(k - 1) {
-                if t < end {
-                    return self.transition_beat(k - 1, t).map_or(DeckState::NEUTRAL, |b| self.doc.transitions[k - 1].b.at(b));
-                }
-            }
+        if k > 0
+            && let Some(&(_, end)) = self.timeline.transitions.get(k - 1)
+            && t < end
+        {
+            return self.transition_beat(k - 1, t).map_or(DeckState::NEUTRAL, |b| self.doc.transitions[k - 1].b.at(b));
         }
-        if let Some(&(start, _)) = self.timeline.transitions.get(k) {
-            if t >= start {
-                return self.transition_beat(k, t).map_or(DeckState::NEUTRAL, |b| self.doc.transitions[k].a.at(b));
-            }
+        if let Some(&(start, _)) = self.timeline.transitions.get(k)
+            && t >= start
+        {
+            return self.transition_beat(k, t).map_or(DeckState::NEUTRAL, |b| self.doc.transitions[k].a.at(b));
         }
         DeckState::NEUTRAL
     }
