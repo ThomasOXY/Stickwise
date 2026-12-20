@@ -213,7 +213,10 @@
     },
     "studio": {
       "arrangement": "Časová osa setu",
-      "dragTrack": "Táhni do stran: začátek přechodu do této skladby (po taktech, Shift = fráze)"
+      "dragTrack": "Táhni do stran: začátek přechodu do této skladby (po taktech, Shift = fráze)",
+      "focus": "Ukázat tento přechod",
+      "transition": "Přechod",
+      "fit": "Celý set"
     }
   },
   "en": {
@@ -419,7 +422,10 @@
     },
     "studio": {
       "arrangement": "Set timeline",
-      "dragTrack": "Drag sideways: where this track comes in (bars, Shift = phrase)"
+      "dragTrack": "Drag sideways: where this track comes in (bars, Shift = phrase)",
+      "focus": "Show this transition",
+      "transition": "Transition",
+      "fit": "Whole set"
     }
   },
   "de": {
@@ -625,7 +631,10 @@
     },
     "studio": {
       "arrangement": "Set-Zeitleiste",
-      "dragTrack": "Seitlich ziehen: wo dieser Track einsetzt (Takte, Shift = Phrase)"
+      "dragTrack": "Seitlich ziehen: wo dieser Track einsetzt (Takte, Shift = Phrase)",
+      "focus": "Diesen Übergang zeigen",
+      "transition": "Übergang",
+      "fit": "Ganzes Set"
     }
   }
 }

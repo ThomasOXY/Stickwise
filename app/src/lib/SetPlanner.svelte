@@ -4,7 +4,8 @@
   import { onDestroy, untrack } from "svelte";
   import { mix } from "./api";
   import { MixEditor } from "./mixEditor.svelte";
-  import MixEditorView from "./MixEditorView.svelte";
+  import MixStudio from "./MixStudio.svelte";
+  import { enterStudio, exitStudio } from "./studio";
   import MixStrip from "./MixStrip.svelte";
   import { cueTime, keyColor, time } from "./format";
   import { t, type Key } from "./i18n.svelte";
@@ -156,6 +157,12 @@
   function setView(v: "plan" | "mix") {
     prefs.set("planner", { view: v });
   }
+  // The Mix view is the studio: full screen, without the app's menus.
+  $effect(() => {
+    if (view === "mix" && mixData) enterStudio();
+    else exitStudio();
+  });
+  onDestroy(() => exitStudio());
   onDestroy(() => ed.dispose());
   const mixData = $derived(ed.data);
   /** Plan transition being previewed. */
@@ -283,25 +290,17 @@
   }}
 />
 
-<section class="planner" class:mixview={view === "mix"}>
-  {#if view === "mix"}
-    <div class="mixwrap">
-      <div class="viewbar">
-        <div class="seg">
-          <button onclick={() => setView("plan")}>{t("planner.editor.plan")}</button>
-          <button class="on">{t("planner.editor.mix")}</button>
-        </div>
-        <span class="sub">{set?.name}</span>
-        <button class="btn icon ghost" onclick={() => (app.view = "tracks")} aria-label={t("planner.close")} title={t("planner.close")}><X size={15} /></button>
-      </div>
-      {#if mixData}
-        <MixEditorView {ed} {warnings} />
-      {:else if ed.busy}
-        <p class="sub mixload"><LoaderCircle size={13} class="spin" /> {t("planner.mix.loading")}</p>
-      {:else}
-        <div class="empty"><Route size={28} /><p>{t("planner.emptyNoTracks")}</p></div>
-      {/if}
-    </div>
+<section class="planner" class:mixview={view === "mix" && mixData}>
+  {#if view === "mix" && mixData}
+    <MixStudio
+      {ed}
+      {warnings}
+      onplan={() => setView("plan")}
+      onclose={() => {
+        setView("plan");
+        app.view = "tracks";
+      }}
+    />
   {:else}
   <aside class="settings">
     <div class="shead">
@@ -480,25 +479,11 @@
 </section>
 
 <style>
-  .mixwrap {
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
   .viewbar {
     display: flex;
     align-items: center;
     gap: 12px;
     margin-bottom: 8px;
-  }
-  .mixwrap .viewbar {
-    margin-bottom: 0;
-  }
-  .viewbar .btn {
-    margin-left: auto;
   }
   .viewbar .seg > button {
     height: 28px;
@@ -538,6 +523,9 @@
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+  .planner.mixview {
+    padding: 8px 14px 10px;
   }
   .planner {
     flex: 1;

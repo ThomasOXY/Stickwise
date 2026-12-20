@@ -12,6 +12,7 @@
     edited = [],
     warn = [],
     zoom = 1,
+    viewport = null,
     onselect,
   }: {
     timeline: MixTimeline;
@@ -28,6 +29,8 @@
     warn?: boolean[];
     /** 1 = whole set in view. */
     zoom?: number;
+    /** The stretch (set seconds) the studio shows, drawn as a box. */
+    viewport?: [number, number] | null;
     /** Click picks the transition at or before that time (the editor). */
     onselect?: (k: number, secs: number) => void;
   } = $props();
@@ -102,6 +105,9 @@
           <span class="label">{seg.track + 1}. {titles[seg.track] ?? ""}</span>
         </span>
       {/each}
+      {#if viewport}
+        <span class="viewport" style:left={pct(viewport[0])} style:width={pct(viewport[1] - viewport[0])}></span>
+      {/if}
       <span class="head" style:left={pct(position)}></span>
     </div>
   </div>
@@ -176,6 +182,15 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .viewport {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border: 1px solid color-mix(in srgb, var(--text) 55%, transparent);
+    border-radius: 4px;
+    background: rgb(255 255 255 / 0.04);
+    pointer-events: none;
   }
   .head {
     position: absolute;
