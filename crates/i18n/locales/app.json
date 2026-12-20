@@ -198,6 +198,14 @@
       "exportStopped": "Export zastaven.",
       "exportFailed": "Export se nepovedl: {error}",
       "exportSilent": "Bez zvuku (soubor nejde otevřít): {list}"
+    },
+    "assistant": {
+      "noNode": "Asistent potřebuje Node.js. Nainstaluj ho (např. brew install node) a zkus to znovu.",
+      "noClaude": "Claude Code není nainstalovaný. Nainstaluj ho a přihlas se příkazem claude v Terminálu.",
+      "noAdapter": "Nejdřív nainstaluj propojení s Claude.",
+      "busy": "Asistent ještě odpovídá.",
+      "installLabel": "Propojení s Claude",
+      "installed": "Propojení s Claude je nainstalované."
     }
   },
   "en": {
@@ -385,6 +393,14 @@
       "exportStopped": "Export stopped.",
       "exportFailed": "Export failed: {error}",
       "exportSilent": "Silent (file cannot be opened): {list}"
+    },
+    "assistant": {
+      "noNode": "The assistant needs Node.js. Install it (e.g. brew install node) and try again.",
+      "noClaude": "Claude Code is not installed. Install it and log in by running claude in Terminal.",
+      "noAdapter": "Install the Claude connection first.",
+      "busy": "The assistant is still answering.",
+      "installLabel": "Claude connection",
+      "installed": "The Claude connection is installed."
     }
   },
   "de": {
@@ -572,6 +588,14 @@
       "exportStopped": "Export abgebrochen.",
       "exportFailed": "Export fehlgeschlagen: {error}",
       "exportSilent": "Stumm (Datei lässt sich nicht öffnen): {list}"
+    },
+    "assistant": {
+      "noNode": "Der Assistent braucht Node.js. Installiere es (z. B. brew install node) und versuche es erneut.",
+      "noClaude": "Claude Code ist nicht installiert. Installiere es und melde dich mit claude im Terminal an.",
+      "noAdapter": "Installiere zuerst die Verbindung zu Claude.",
+      "busy": "Der Assistent antwortet noch.",
+      "installLabel": "Verbindung zu Claude",
+      "installed": "Die Verbindung zu Claude ist installiert."
     }
   }
 }

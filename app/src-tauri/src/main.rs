@@ -47,6 +47,7 @@ fn main() {
             let lib = library::Library::open(&dir.join("library.sqlite"))?;
             app.manage(library_cmds::LibState(std::sync::Mutex::new(lib)));
             app.manage(mix_cmds::MixState::default());
+            app.manage(std::sync::Arc::new(assistant::manager::Assistant::new(&dir)));
             app.manage(peer::start_node(app.handle(), dir.join("peer")));
             app.manage(sidecar::Sidecar::new(dir, app.path().resource_dir().ok()));
             peer::start_fingerprints(app.handle().clone());
@@ -114,6 +115,12 @@ fn main() {
             mix_cmds::mix_curves_for,
             mix_cmds::mix_loop,
             mix_cmds::mix_export,
+            assistant::manager::assistant_status,
+            assistant::manager::assistant_install,
+            assistant::manager::assistant_send,
+            assistant::manager::assistant_cancel,
+            assistant::manager::assistant_reset,
+            assistant::manager::assistant_confirm,
             library_cmds::apply_set_plan,
             library_cmds::set_cue_backups,
             library_cmds::restore_set_cues,

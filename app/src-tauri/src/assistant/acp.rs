@@ -101,6 +101,7 @@ impl AcpClient {
     }
 
     /// Talk to an agent over any pipe pair (tests use a socket pair).
+    #[cfg(test)]
     pub fn over(reader: impl Read + Send + 'static, writer: impl Write + Send + 'static, events: Sender<AcpEvent>) -> AcpClient {
         Self::with_tail(reader, writer, events, Arc::new(Mutex::new(String::new())))
     }

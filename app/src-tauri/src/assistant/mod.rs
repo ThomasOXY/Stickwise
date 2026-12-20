@@ -2,5 +2,6 @@
 //! subscription) that can only use Stickwise's library tools.
 
 pub mod acp;
+pub mod manager;
 pub mod mcp;
 pub mod tools;

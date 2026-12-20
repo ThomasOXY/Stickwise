@@ -43,8 +43,10 @@ pub enum ToolOutcome {
     Error(String),
 }
 
+/// Tools work on a copy of the library: the planner's view of a track
+/// locks the library itself, so it must not be held while a tool runs.
 pub struct ToolCtx<'a> {
-    pub lib: &'a Library,
+    pub data: &'a Snapshot,
     /// The planner's view of a track (energy from the waveform, structure).
     pub plan_track: &'a dyn Fn(&Track) -> PlanTrack,
     pub view: &'a ViewContext,
@@ -137,21 +139,25 @@ pub fn tool_list() -> Value {
     ])
 }
 
-struct Index {
+/// Tracks and playlists read from the library at one moment.
+pub struct Snapshot {
     tracks: Vec<Track>,
     by_id: HashMap<i64, usize>,
     playlists: Vec<Playlist>,
 }
 
-impl Index {
-    fn load(lib: &Library) -> Result<Index, String> {
+impl Snapshot {
+    pub fn load(lib: &Library) -> Result<Snapshot, String> {
         let tracks = lib.tracks().map_err(|e| e.to_string())?;
         let by_id = tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
         let playlists = lib.playlists().map_err(|e| e.to_string())?;
-        Ok(Index { tracks, by_id, playlists })
+        Ok(Snapshot { tracks, by_id, playlists })
     }
     fn track(&self, id: i64) -> Option<&Track> {
         self.by_id.get(&id).map(|&i| &self.tracks[i])
+    }
+    pub fn playlist_ref(&self, id: i64) -> Option<&Playlist> {
+        self.playlists.iter().find(|p| p.id == id)
     }
     fn playlist(&self, id: i64) -> Result<&Playlist, String> {
         self.playlists.iter().find(|p| p.id == id).ok_or_else(|| format!("no playlist or set with id {id}"))
@@ -169,10 +175,7 @@ impl Index {
 /// Run one tool. Reading tools answer at once; writing tools come back as
 /// `NeedsConfirm` and change nothing until the action is applied.
 pub fn run_tool(name: &str, args: &Value, ctx: &ToolCtx) -> ToolOutcome {
-    let ix = match Index::load(ctx.lib) {
-        Ok(ix) => ix,
-        Err(e) => return ToolOutcome::Error(e),
-    };
+    let ix = ctx.data;
     let done = |v: Value| ToolOutcome::Done(v.to_string());
     let result: Result<ToolOutcome, String> = (|| match name {
         "stickwise_search_tracks" => Ok(done(search(&ix, args))),
@@ -253,7 +256,7 @@ pub fn run_tool(name: &str, args: &Value, ctx: &ToolCtx) -> ToolOutcome {
     result.unwrap_or_else(ToolOutcome::Error)
 }
 
-fn search(ix: &Index, args: &Value) -> Value {
+fn search(ix: &Snapshot, args: &Value) -> Value {
     let text = args.get("text").and_then(Value::as_str).unwrap_or("").to_lowercase();
     let mut keys: HashSet<String> = str_list(args, "keys").iter().filter_map(|k| set_planner::camelot_neighbours(k, &["same"]).pop()).collect();
     if let Some(k) = args.get("compatible_with_key").and_then(Value::as_str) {
@@ -323,7 +326,7 @@ fn search(ix: &Index, args: &Value) -> Value {
 }
 
 /// Tracks of `track_ids` or `playlist_id`, in order.
-fn set_tracks<'a>(ix: &'a Index, args: &Value) -> Result<Vec<&'a Track>, String> {
+fn set_tracks<'a>(ix: &'a Snapshot, args: &Value) -> Result<Vec<&'a Track>, String> {
     let ids = match args.get("playlist_id").and_then(Value::as_i64) {
         Some(id) => ix.list(id)?.track_ids.clone(),
         None => id_list(args, "track_ids"),
@@ -352,7 +355,7 @@ fn pool(tracks: &[&Track], ctx: &ToolCtx) -> Vec<PlanTrack> {
         .collect()
 }
 
-fn transitions_json(ix: &Index, plan: &set_planner::SetPlan) -> Vec<Value> {
+fn transitions_json(ix: &Snapshot, plan: &set_planner::SetPlan) -> Vec<Value> {
     plan.transitions
         .iter()
         .map(|tr| {
@@ -370,7 +373,7 @@ fn transitions_json(ix: &Index, plan: &set_planner::SetPlan) -> Vec<Value> {
         .collect()
 }
 
-fn analyze(ix: &Index, args: &Value, ctx: &ToolCtx) -> Result<Value, String> {
+fn analyze(ix: &Snapshot, args: &Value, ctx: &ToolCtx) -> Result<Value, String> {
     let tracks = set_tracks(ix, args)?;
     let plan = set_planner::plan_in_order(&pool(&tracks, ctx), &Params { minutes: 0.0, level: Level::Advanced, curve: Curve::PeakTime });
     let problems: Vec<String> = plan
@@ -399,7 +402,7 @@ fn analyze(ix: &Index, args: &Value, ctx: &ToolCtx) -> Result<Value, String> {
     }))
 }
 
-fn suggest(ix: &Index, args: &Value, ctx: &ToolCtx) -> Result<Value, String> {
+fn suggest(ix: &Snapshot, args: &Value, ctx: &ToolCtx) -> Result<Value, String> {
     let tracks = set_tracks(ix, args)?;
     let curve = match args.get("curve").and_then(Value::as_str) {
         Some("warmup") => Curve::WarmUp,
@@ -429,8 +432,7 @@ pub struct Preview {
 }
 
 impl WriteAction {
-    pub fn preview(&self, lib: &Library) -> Result<Preview, String> {
-        let ix = Index::load(lib)?;
+    pub fn preview(&self, ix: &Snapshot) -> Result<Preview, String> {
         let rows = |ids: &[i64]| ids.iter().filter_map(|id| ix.track(*id)).map(track_json).collect::<Vec<_>>();
         let (name, tracks) = match self {
             WriteAction::Create { name, track_ids, .. } => (name.clone(), rows(track_ids)),
@@ -457,7 +459,7 @@ impl WriteAction {
                 Ok(format!("created {} \"{name}\" with id {id} and {} tracks", if *as_set { "set" } else { "playlist" }, track_ids.len()))
             }
             WriteAction::Add { playlist, track_ids, position } => {
-                let ix = Index::load(lib)?;
+                let ix = Snapshot::load(lib)?;
                 let mut all = ix.list(*playlist)?.track_ids.clone();
                 let at = position.unwrap_or(all.len()).min(all.len());
                 all.splice(at..at, track_ids.iter().copied());
@@ -465,7 +467,7 @@ impl WriteAction {
                 Ok(format!("added {} tracks; it now has {}", track_ids.len(), all.len()))
             }
             WriteAction::Remove { playlist, track_ids } => {
-                let ix = Index::load(lib)?;
+                let ix = Snapshot::load(lib)?;
                 let gone: HashSet<i64> = track_ids.iter().copied().collect();
                 let all: Vec<i64> = ix.list(*playlist)?.track_ids.iter().copied().filter(|id| !gone.contains(id)).collect();
                 lib.set_playlist_tracks(*playlist, &all).map_err(err)?;
@@ -511,17 +513,14 @@ mod tests {
         lib
     }
 
-    fn ctx<'a>(lib: &'a Library, view: &'a ViewContext, plan: &'a dyn Fn(&Track) -> PlanTrack) -> ToolCtx<'a> {
-        ToolCtx { lib, plan_track: plan, view }
-    }
-
     fn plan(t: &Track) -> PlanTrack {
         PlanTrack { id: t.id, bpm: t.bpm, camelot: set_planner::camelot(&t.key), energy: 5.0, duration: t.duration, mix_out_ms: 240_000, mix_in_ms: 0, ..Default::default() }
     }
 
     fn run(lib: &Library, name: &str, args: Value) -> ToolOutcome {
         let view = ViewContext::default();
-        run_tool(name, &args, &ctx(lib, &view, &plan))
+        let data = Snapshot::load(lib).unwrap();
+        run_tool(name, &args, &ToolCtx { data: &data, plan_track: &plan, view: &view })
     }
 
     fn done(o: ToolOutcome) -> Value {
@@ -564,7 +563,7 @@ mod tests {
         assert!(matches!(run(&l, "stickwise_create_playlist", json!({"name": "X", "track_ids": [1, 77]})), ToolOutcome::Error(_)));
         let ToolOutcome::NeedsConfirm(action) = run(&l, "stickwise_create_playlist", json!({"name": "Peak 1", "track_ids": [2, 1, 3]})) else { panic!() };
         assert!(l.playlists().unwrap().is_empty(), "nothing written before confirming");
-        let preview = action.preview(&l).unwrap();
+        let preview = action.preview(&Snapshot::load(&l).unwrap()).unwrap();
         assert_eq!(preview.tracks.len(), 3);
         action.apply(&mut l).unwrap();
         let p = &l.playlists().unwrap()[0];
