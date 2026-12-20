@@ -118,7 +118,7 @@
       <svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points={spark(p.preview)} /></svg>
     {/if}
     <ol class="rows">
-      {#each p.preview.tracks as tr (tr.id)}
+      {#each p.preview.tracks as tr, i (i)}
         <li>
           <button class="row" onclick={() => showTrack(tr.id)} title={t("assistant.showTrack")}>
             <span class="name">{tr.title}<span class="dim"> · {tr.artist}</span></span>

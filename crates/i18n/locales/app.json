@@ -207,7 +207,8 @@
       "installLabel": "Propojení s Claude",
       "installed": "Propojení s Claude je nainstalované.",
       "energyLabel": "Energie skladeb pro asistenta",
-      "energyDone": "Energie skladeb je spočítaná."
+      "energyDone": "Energie skladeb je spočítaná.",
+      "stopped": "Asistent skončil."
     }
   },
   "en": {
@@ -404,7 +405,8 @@
       "installLabel": "Claude connection",
       "installed": "The Claude connection is installed.",
       "energyLabel": "Track energy for the assistant",
-      "energyDone": "Track energy is computed."
+      "energyDone": "Track energy is computed.",
+      "stopped": "The assistant stopped."
     }
   },
   "de": {
@@ -601,7 +603,8 @@
       "installLabel": "Verbindung zu Claude",
       "installed": "Die Verbindung zu Claude ist installiert.",
       "energyLabel": "Track-Energie für den Assistenten",
-      "energyDone": "Die Track-Energie ist berechnet."
+      "energyDone": "Die Track-Energie ist berechnet.",
+      "stopped": "Der Assistent wurde beendet."
     }
   }
 }

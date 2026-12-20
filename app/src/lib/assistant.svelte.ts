@@ -34,6 +34,8 @@ class AssistantState {
   studioSetId = $state<number | null>(null);
   studioTransition = $state<number | null>(null);
   private started = false;
+  /** Events of older chats (before New chat) are dropped. */
+  private chat = 0;
 
   ready = $derived(!!this.status && this.status.node && this.status.claude && this.status.adapter);
   busy = $derived(this.phase !== "idle");
@@ -59,6 +61,7 @@ class AssistantState {
   async refresh() {
     try {
       this.status = await assistantApi.status();
+      this.chat = Math.max(this.chat, this.status.chat);
     } catch (e) {
       this.error = String(e);
     }
@@ -88,6 +91,10 @@ class AssistantState {
   }
 
   private onEvent(ev: AssistantEvent) {
+    if (ev.chat != null) {
+      if (ev.chat < this.chat) return;
+      this.chat = ev.chat;
+    }
     switch (ev.type) {
       case "text": {
         const m = this.last();
@@ -168,9 +175,11 @@ class AssistantState {
   }
 
   async reset() {
-    await assistantApi.reset().catch(() => {});
+    const chat = await assistantApi.reset().catch(() => null);
+    if (chat != null) this.chat = Math.max(this.chat, chat);
     this.messages = [];
     this.error = null;
+    this.phase = "idle";
   }
 
   async answer(id: number, approve: boolean) {

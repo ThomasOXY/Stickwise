@@ -62,6 +62,11 @@ impl McpServer {
     /// Listen on `dir/mcp.sock` (the folder is made private to the user).
     pub fn start(dir: &Path, on_call: Arc<OnCall>) -> io::Result<McpServer> {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        // The folder may be in /tmp: it must be ours.
+        use std::os::unix::fs::MetadataExt;
+        if std::fs::symlink_metadata(dir)?.uid() != unsafe { libc::getuid() } {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} belongs to another user", dir.display())));
+        }
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
         let socket = dir.join("mcp.sock");
         let _ = std::fs::remove_file(&socket);
@@ -182,7 +187,8 @@ mod tests {
         let mode = std::fs::metadata(&s.socket).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
         let mut c = UnixStream::connect(&s.socket).unwrap();
-        writeln!(c, "wrong\n{}", json!({"jsonrpc": "2.0", "id": 1, "method": "ping"})).unwrap();
+        // One write: the server may close right after the first line.
+        let _ = c.write_all(format!("wrong\n{}\n", json!({"jsonrpc": "2.0", "id": 1, "method": "ping"})).as_bytes());
         let mut out = String::new();
         c.read_to_string(&mut out).unwrap();
         assert_eq!(out, "", "closed without answering");

@@ -564,6 +564,7 @@ export interface AssistantStatus {
   installing: number | null;
   auth: unknown;
   busy: boolean;
+  chat: number;
 }
 
 /** What the DJ has open, sent with every message. */
@@ -600,7 +601,8 @@ export interface AssistantPreview {
   tracks: AssistantTrack[];
 }
 
-export type AssistantEvent =
+/** Events carry the chat they belong to (absent: not tied to a chat). */
+export type AssistantEvent = { chat?: number } & (
   | { type: "text"; text: string }
   | { type: "thought"; text: string }
   | { type: "toolCall"; id: string; name: string; title: string; status: string }
@@ -614,13 +616,14 @@ export type AssistantEvent =
   | { type: "status"; state: "connecting" | "working" }
   | { type: "done"; stopReason: string }
   | { type: "error"; message: string }
-  | { type: "installed" };
+  | { type: "installed" }
+);
 
 export const assistantApi = {
   status: () => invoke<AssistantStatus>("assistant_status"),
   install: () => invoke<number>("assistant_install"),
-  send: (text: string, view: AssistantView) => invoke<void>("assistant_send", { text, view }),
+  send: (text: string, view: AssistantView) => invoke<number>("assistant_send", { text, view }),
   cancel: () => invoke<void>("assistant_cancel"),
-  reset: () => invoke<void>("assistant_reset"),
+  reset: () => invoke<number>("assistant_reset"),
   confirm: (id: number, approve: boolean) => invoke<boolean>("assistant_confirm", { id, approve }),
 };

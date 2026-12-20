@@ -33,6 +33,9 @@ pub enum AcpEvent {
     Auth { status: Value },
     /// The agent process ended; the last lines it wrote to stderr.
     Exited { detail: String },
+    /// An event of the app itself, queued behind the agent's so the window
+    /// sees them in order (the end of a turn after its last text).
+    App { value: Value },
 }
 
 /// A stdio MCP server for `session/new`.
@@ -59,6 +62,10 @@ pub struct AcpClient {
 fn allowed(tool_call: &Value) -> bool {
     let name = tool_call.pointer("/_meta/claudeCode/toolName").and_then(Value::as_str).unwrap_or("");
     name.starts_with(OUR_TOOLS)
+}
+
+fn stopped() -> String {
+    i18n::t!("app.assistant.stopped")
 }
 
 fn send(writer: &Writer, msg: &Value) -> Result<(), String> {
@@ -120,10 +127,15 @@ impl AcpClient {
                     Self::dispatch(&msg, &w, &p, &events);
                 }
                 c.store(true, Ordering::SeqCst);
+                // Let the stderr reader catch up: its last lines say why.
+                std::thread::sleep(Duration::from_millis(150));
+                let detail = tail.lock().unwrap().trim().to_string();
+                let last: Vec<&str> = detail.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+                let message = if last.is_empty() { stopped() } else { format!("{}\n{}", stopped(), last.join("\n")) };
                 for (_, tx) in p.lock().unwrap().drain() {
-                    let _ = tx.send(Err("the assistant stopped".into()));
+                    let _ = tx.send(Err(message.clone()));
                 }
-                let _ = events.send(AcpEvent::Exited { detail: tail.lock().unwrap().trim().to_string() });
+                let _ = events.send(AcpEvent::Exited { detail });
             })
             .expect("spawn ACP reader");
         AcpClient { writer, pending, next_id: AtomicU64::new(1), closed, child: Mutex::new(None) }
@@ -196,7 +208,7 @@ impl AcpClient {
 
     fn request(&self, method: &str, params: Value, timeout: Option<Duration>) -> Result<Value, String> {
         if self.closed.load(Ordering::SeqCst) {
-            return Err("the assistant stopped".into());
+            return Err(stopped());
         }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
@@ -208,11 +220,11 @@ impl AcpClient {
         // The reader may have ended between the check and the insert.
         if self.closed.load(Ordering::SeqCst) {
             self.pending.lock().unwrap().remove(&id);
-            return Err("the assistant stopped".into());
+            return Err(stopped());
         }
         let reply = match timeout {
             Some(t) => rx.recv_timeout(t).map_err(|_| format!("{method}: no answer from the assistant")),
-            None => rx.recv().map_err(|_| "the assistant stopped".to_string()),
+            None => rx.recv().map_err(|_| stopped()),
         };
         self.pending.lock().unwrap().remove(&id);
         reply?
@@ -256,6 +268,14 @@ impl AcpClient {
 
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
+    }
+
+    /// End the agent process now (a turn that hangs, a new chat). A prompt
+    /// still waiting then fails.
+    pub fn kill(&self) {
+        if let Some(child) = self.child.lock().unwrap().as_mut() {
+            let _ = child.kill();
+        }
     }
 }
 

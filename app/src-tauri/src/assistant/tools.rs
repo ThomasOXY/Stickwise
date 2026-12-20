@@ -178,7 +178,7 @@ pub fn run_tool(name: &str, args: &Value, ctx: &ToolCtx) -> ToolOutcome {
     let ix = ctx.data;
     let done = |v: Value| ToolOutcome::Done(v.to_string());
     let result: Result<ToolOutcome, String> = (|| match name {
-        "stickwise_search_tracks" => Ok(done(search(&ix, args))),
+        "stickwise_search_tracks" => Ok(done(search(ix, args)?)),
         "stickwise_get_tracks" => {
             let (found, missing) = ix.known(&id_list(args, "ids"));
             Ok(done(json!({"tracks": found.iter().filter_map(|id| ix.track(*id)).map(track_json).collect::<Vec<_>>(), "missing_ids": missing})))
@@ -217,6 +217,7 @@ pub fn run_tool(name: &str, args: &Value, ctx: &ToolCtx) -> ToolOutcome {
             if ids.is_empty() || !missing.is_empty() {
                 return Err(format!("unknown or no track ids: {missing:?}"));
             }
+            once_each(&ids)?;
             let parent = args.get("parent_folder").and_then(Value::as_i64).unwrap_or(0);
             if parent != 0 && !ix.playlist(parent)?.is_folder {
                 return Err(format!("{parent} is not a folder"));
@@ -231,8 +232,16 @@ pub fn run_tool(name: &str, args: &Value, ctx: &ToolCtx) -> ToolOutcome {
                 return Err(format!("unknown or no track ids: {missing:?}"));
             }
             match name {
-                "stickwise_add_tracks" => Ok(ToolOutcome::NeedsConfirm(WriteAction::Add { playlist: p.id, track_ids: ids, position: args.get("position").and_then(Value::as_u64).map(|n| n as usize) })),
+                "stickwise_add_tracks" => {
+                    once_each(&ids)?;
+                    let there: Vec<i64> = ids.iter().copied().filter(|id| p.track_ids.contains(id)).collect();
+                    if !there.is_empty() {
+                        return Err(format!("already in {}: {there:?}", p.name));
+                    }
+                    Ok(ToolOutcome::NeedsConfirm(WriteAction::Add { playlist: p.id, track_ids: ids, position: args.get("position").and_then(Value::as_u64).map(|n| n as usize) }))
+                }
                 "stickwise_remove_tracks" => {
+                    once_each(&ids)?;
                     let absent: Vec<i64> = ids.iter().copied().filter(|id| !p.track_ids.contains(id)).collect();
                     if !absent.is_empty() {
                         return Err(format!("not in {}: {absent:?}", p.name));
@@ -240,11 +249,7 @@ pub fn run_tool(name: &str, args: &Value, ctx: &ToolCtx) -> ToolOutcome {
                     Ok(ToolOutcome::NeedsConfirm(WriteAction::Remove { playlist: p.id, track_ids: ids }))
                 }
                 _ => {
-                    let mut a = ids.clone();
-                    let mut b = p.track_ids.clone();
-                    a.sort_unstable();
-                    b.sort_unstable();
-                    if a != b {
+                    if !same_tracks(&ids, &p.track_ids) {
                         return Err(format!("the new order must list every track of {} exactly once ({} tracks)", p.name, p.track_ids.len()));
                     }
                     Ok(ToolOutcome::NeedsConfirm(WriteAction::Reorder { playlist: p.id, track_ids: ids }))
@@ -256,13 +261,35 @@ pub fn run_tool(name: &str, args: &Value, ctx: &ToolCtx) -> ToolOutcome {
     result.unwrap_or_else(ToolOutcome::Error)
 }
 
-fn search(ix: &Snapshot, args: &Value) -> Value {
+/// The same tracks, as many times each, in any order.
+fn same_tracks(a: &[i64], b: &[i64]) -> bool {
+    let (mut a, mut b) = (a.to_vec(), b.to_vec());
+    a.sort_unstable();
+    b.sort_unstable();
+    a == b
+}
+
+fn once_each(ids: &[i64]) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    let twice: Vec<i64> = ids.iter().copied().filter(|id| !seen.insert(*id)).collect();
+    if twice.is_empty() { Ok(()) } else { Err(format!("track ids listed more than once: {twice:?}")) }
+}
+
+fn search(ix: &Snapshot, args: &Value) -> Result<Value, String> {
     let text = args.get("text").and_then(Value::as_str).unwrap_or("").to_lowercase();
-    let mut keys: HashSet<String> = str_list(args, "keys").iter().filter_map(|k| set_planner::camelot_neighbours(k, &["same"]).pop()).collect();
+    // A filter that cannot be read is an error, not a search of everything.
+    let mut keys = HashSet::new();
+    for k in str_list(args, "keys") {
+        keys.insert(set_planner::camelot_neighbours(&k, &["same"]).pop().ok_or_else(|| format!("cannot read the key {k:?}"))?);
+    }
     if let Some(k) = args.get("compatible_with_key").and_then(Value::as_str) {
         let rel = str_list(args, "relations");
         let rel: Vec<&str> = if rel.is_empty() { vec!["same", "+1", "-1", "relative"] } else { rel.iter().map(String::as_str).collect() };
-        keys.extend(set_planner::camelot_neighbours(k, &rel));
+        let near = set_planner::camelot_neighbours(k, &rel);
+        if near.is_empty() {
+            return Err(format!("cannot read the key {k:?}"));
+        }
+        keys.extend(near);
     }
     let lower = |v: Vec<String>| v.into_iter().map(|s| s.to_lowercase()).collect::<Vec<_>>();
     let genres = lower(str_list(args, "genres"));
@@ -270,8 +297,13 @@ fn search(ix: &Snapshot, args: &Value) -> Value {
     let (bmin, bmax) = (num(args, "bpm_min"), num(args, "bpm_max"));
     let (emin, emax) = (num(args, "energy_min"), num(args, "energy_max"));
     let rating = args.get("rating_min").and_then(Value::as_u64).unwrap_or(0) as u8;
-    let member = |key: &str| args.get(key).and_then(Value::as_i64).and_then(|id| ix.playlists.iter().find(|p| p.id == id)).map(|p| p.track_ids.iter().copied().collect::<HashSet<_>>());
-    let (inside, outside) = (member("in_playlist"), member("not_in_playlist"));
+    let member = |key: &str| -> Result<Option<HashSet<i64>>, String> {
+        match args.get(key).and_then(Value::as_i64) {
+            Some(id) => Ok(Some(ix.playlist(id)?.track_ids.iter().copied().collect())),
+            None => Ok(None),
+        }
+    };
+    let (inside, outside) = (member("in_playlist")?, member("not_in_playlist")?);
     let exclude: HashSet<i64> = id_list(args, "exclude_ids").into_iter().collect();
     let energy_filter = emin.is_some() || emax.is_some();
     let mut unknown_energy = 0;
@@ -279,7 +311,8 @@ fn search(ix: &Snapshot, args: &Value) -> Value {
         .tracks
         .iter()
         .filter(|t| {
-            let hay = format!("{} {} {} {} {}", t.title, t.artist, t.label, t.genre, t.comment).to_lowercase();
+            // Not the comment: the DJ's notes stay out of reach, even by probing.
+            let hay = format!("{} {} {} {}", t.title, t.artist, t.label, t.genre).to_lowercase();
             (text.is_empty() || text.split_whitespace().all(|w| hay.contains(w)))
                 && bmin.is_none_or(|b| t.bpm >= b)
                 && bmax.is_none_or(|b| t.bpm <= b && t.bpm > 0.0)
@@ -322,7 +355,7 @@ fn search(ix: &Snapshot, args: &Value) -> Value {
     if unknown_energy > 0 {
         out["energy_unknown"] = json!(unknown_energy);
     }
-    out
+    Ok(out)
 }
 
 /// Tracks of `track_ids` or `playlist_id`, in order.
@@ -461,8 +494,10 @@ impl WriteAction {
             WriteAction::Add { playlist, track_ids, position } => {
                 let ix = Snapshot::load(lib)?;
                 let mut all = ix.list(*playlist)?.track_ids.clone();
+                // Added by hand while the DJ was deciding: not twice.
+                let new: Vec<i64> = track_ids.iter().copied().filter(|id| !all.contains(id)).collect();
                 let at = position.unwrap_or(all.len()).min(all.len());
-                all.splice(at..at, track_ids.iter().copied());
+                all.splice(at..at, new);
                 lib.set_playlist_tracks(*playlist, &all).map_err(err)?;
                 Ok(format!("added {} tracks; it now has {}", track_ids.len(), all.len()))
             }
@@ -474,6 +509,12 @@ impl WriteAction {
                 Ok(format!("removed {} tracks; it now has {}", track_ids.len(), all.len()))
             }
             WriteAction::Reorder { playlist, track_ids } => {
+                // The playlist may have changed while the card waited: never
+                // drop or bring back tracks by writing the old list.
+                let ix = Snapshot::load(lib)?;
+                if !same_tracks(track_ids, &ix.list(*playlist)?.track_ids) {
+                    return Err("the playlist changed in the meantime; nothing was changed — read it again and propose a new order".into());
+                }
                 lib.set_playlist_tracks(*playlist, track_ids).map_err(err)?;
                 Ok(format!("reordered {} tracks", track_ids.len()))
             }
@@ -540,11 +581,16 @@ mod tests {
         let r = done(run(&l, "stickwise_search_tracks", json!({"energy_min": 7})));
         assert_eq!(r["total"], 2);
         assert_eq!(r["energy_unknown"], 1);
-        // Never paths or comments, though the comment is searched.
+        // Never paths or comments, and comments are not searched either.
         let r = done(run(&l, "stickwise_search_tracks", json!({"text": "secret"})));
-        assert_eq!(r["total"], 1);
+        assert_eq!(r["total"], 0);
+        let r = done(run(&l, "stickwise_search_tracks", json!({})));
         let s = r.to_string();
         assert!(!s.contains("/m/") && !s.contains("secret note"));
+        // Filters that cannot be read are errors.
+        assert!(matches!(run(&l, "stickwise_search_tracks", json!({"compatible_with_key": "Hm?"})), ToolOutcome::Error(_)));
+        assert!(matches!(run(&l, "stickwise_search_tracks", json!({"keys": ["zz"]})), ToolOutcome::Error(_)));
+        assert!(matches!(run(&l, "stickwise_search_tracks", json!({"in_playlist": 999})), ToolOutcome::Error(_)));
     }
 
     #[test]
@@ -570,6 +616,15 @@ mod tests {
         assert_eq!((p.name.as_str(), p.is_set, p.track_ids.clone()), ("Peak 1", true, vec![2, 1, 3]));
         // Reorder must be a permutation.
         assert!(matches!(run(&l, "stickwise_reorder", json!({"playlist_id": p.id, "track_ids": [1, 2]})), ToolOutcome::Error(_)));
+        // No duplicates, nothing added twice.
+        assert!(matches!(run(&l, "stickwise_create_playlist", json!({"name": "D", "track_ids": [1, 1]})), ToolOutcome::Error(_)));
+        assert!(matches!(run(&l, "stickwise_add_tracks", json!({"playlist_id": p.id, "track_ids": [1]})), ToolOutcome::Error(_)));
+        // A reorder approved after the DJ changed the set changes nothing.
+        let pid = p.id;
+        let ToolOutcome::NeedsConfirm(reorder) = run(&l, "stickwise_reorder", json!({"playlist_id": pid, "track_ids": [3, 2, 1]})) else { panic!() };
+        l.set_playlist_tracks(pid, &[2, 1, 3, 4]).unwrap();
+        assert!(reorder.apply(&mut l).is_err());
+        assert_eq!(l.playlists().unwrap()[0].track_ids, vec![2, 1, 3, 4]);
     }
 
     #[test]
