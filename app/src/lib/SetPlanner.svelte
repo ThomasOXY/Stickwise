@@ -4,6 +4,7 @@
   import { onDestroy, untrack } from "svelte";
   import { mix } from "./api";
   import { MixEditor } from "./mixEditor.svelte";
+  import MixEditorView from "./MixEditorView.svelte";
   import MixStrip from "./MixStrip.svelte";
   import { cueTime, keyColor, time } from "./format";
   import { t, type Key } from "./i18n.svelte";
@@ -150,6 +151,11 @@
 
   // ---- listening and editing: the set's mix, shared with the Mix view ----
   const ed = new MixEditor();
+  /** The plan, or the mix editor (remembered). */
+  const view = $derived(prefs.value.planner.view ?? "plan");
+  function setView(v: "plan" | "mix") {
+    prefs.set("planner", { view: v });
+  }
   onDestroy(() => ed.dispose());
   const mixData = $derived(ed.data);
   /** Plan transition being previewed. */
@@ -266,7 +272,26 @@
   const lenMax = $derived(Math.max(60, Math.ceil(poolMinutes / 5) * 5, minutes));
 </script>
 
-<section class="planner">
+<section class="planner" class:mixview={view === "mix"}>
+  {#if view === "mix"}
+    <div class="mixwrap">
+      <div class="viewbar">
+        <div class="seg">
+          <button onclick={() => setView("plan")}>{t("planner.editor.plan")}</button>
+          <button class="on">{t("planner.editor.mix")}</button>
+        </div>
+        <span class="sub">{set?.name}</span>
+        <button class="btn icon ghost" onclick={() => (app.view = "tracks")} aria-label={t("planner.close")} title={t("planner.close")}><X size={15} /></button>
+      </div>
+      {#if mixData}
+        <MixEditorView {ed} {warnings} />
+      {:else if ed.busy}
+        <p class="sub mixload"><LoaderCircle size={13} class="spin" /> {t("planner.mix.loading")}</p>
+      {:else}
+        <div class="empty"><Route size={28} /><p>{t("planner.emptyNoTracks")}</p></div>
+      {/if}
+    </div>
+  {:else}
   <aside class="settings">
     <div class="shead">
       <h2><Route size={17} /> {t("planner.title")}</h2>
@@ -329,6 +354,12 @@
   </aside>
 
   <div class="result">
+    <div class="viewbar">
+      <div class="seg">
+        <button class="on">{t("planner.editor.plan")}</button>
+        <button onclick={() => setView("mix")} disabled={!mixData}>{t("planner.editor.mix")}</button>
+      </div>
+    </div>
     {#if mixData}
       <div class="mixbar">
         <button class="btn" onclick={togglePlay} title={t("planner.mix.playHint")}>
@@ -434,9 +465,35 @@
       </div>
     {/if}
   </div>
+  {/if}
 </section>
 
 <style>
+  .mixwrap {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .viewbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .mixwrap .viewbar {
+    margin-bottom: 0;
+  }
+  .viewbar .btn {
+    margin-left: auto;
+  }
+  .viewbar .seg > button {
+    height: 28px;
+    padding: 0 14px;
+    font-size: 12px;
+  }
   .mixbar {
     display: flex;
     align-items: flex-start;

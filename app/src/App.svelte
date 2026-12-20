@@ -87,7 +87,8 @@
       }
     }
     if (typing || app.toolsOpen || app.exportOpen || app.writeOpen || app.syncOpen || app.formatOpen || app.peerOpen || app.cloudFor != null || app.pairRequest || app.offerRequest || app.mirrorRequest || updates.open || access.open || app.settingsFor !== undefined) return;
-    if (e.code === "Space") {
+    // In the planner, Space plays the mix (its own handler).
+    if (e.code === "Space" && app.view !== "planner") {
       e.preventDefault();
       deck?.toggle();
     } else if (e.key === "+" || e.key === "=") {
