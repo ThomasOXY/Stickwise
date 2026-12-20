@@ -7,6 +7,7 @@
 
 pub mod beats;
 pub mod doc;
+pub mod technique;
 
 /// What can go wrong opening, decoding or playing audio.
 #[derive(Debug, thiserror::Error)]
