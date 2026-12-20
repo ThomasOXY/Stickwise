@@ -70,17 +70,17 @@
       g.fillStyle = k % 64 === 0 ? "rgba(255,255,255,.32)" : k % 16 === 0 ? "rgba(255,255,255,.14)" : "rgba(255,255,255,.05)";
       g.fillRect(x, 0, 1, H);
     }
-    const hx = ((beat - x0) / (x1 - x0)) * W;
-    if (hx >= 0 && hx <= W) {
-      g.fillStyle = "#f2a33a";
-      g.fillRect(hx - 1, 0, 2, H);
-    }
   }
 
+  // Repaint when the transition, the window, the waveforms or the size change;
+  // the play head is its own element (it moves 30 times a second).
+  let width = $state(0);
   $effect(() => {
+    void width;
     draw(waveA, overA, a, detailA, t.startAtBeat, "a");
     draw(waveB, overB, b, detailB, t.cueInBeat, "b");
   });
+  const head = $derived(((beat - x0) / (x1 - x0)) * 100);
 
   // Drag A sideways: the transition starts earlier or later in A (bars; Shift = 16-bar phrase).
   function drag(e: PointerEvent) {
@@ -90,27 +90,38 @@
     const from = t.startAtBeat;
     const W = el.clientWidth;
     let last = from;
+    let sent = false;
     const move = (ev: PointerEvent) => {
       const delta = -((ev.clientX - x) / W) * (x1 - x0);
-      last = snapBar((from + delta) / 4, ev.shiftKey) * 4;
-      if (last !== t.startAtBeat) onstart(last, false);
+      const next = snapBar((from + delta) / 4, ev.shiftKey) * 4;
+      if (next === last) return;
+      last = next;
+      sent = true;
+      onstart(last, false);
     };
-    const up = () => {
+    // Whatever moved is saved when the gesture ends, even if it came back to the start.
+    const end = () => {
       el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      if (last !== from) onstart(last, true);
+      el.removeEventListener("pointerup", end);
+      el.removeEventListener("pointercancel", end);
+      el.removeEventListener("lostpointercapture", end);
+      if (sent) onstart(last, true);
+      sent = false;
     };
     el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+    el.addEventListener("lostpointercapture", end);
   }
 </script>
 
-<div class="waves">
+<div class="waves" bind:clientWidth={width}>
   <div class="row">
     <span class="tag a">A</span>
     <div class="lane drag" role="slider" tabindex="-1" aria-valuenow={t.startAtBeat} title={tr("planner.editor.dragStart")} onpointerdown={drag}>
       <canvas bind:this={waveA}></canvas>
       <canvas class="over" bind:this={overA}></canvas>
+      {#if head >= 0 && head <= 100}<span class="head" style:left="{head}%"></span>{/if}
     </div>
   </div>
   <div class="row">
@@ -118,6 +129,7 @@
     <div class="lane">
       <canvas bind:this={waveB}></canvas>
       <canvas class="over" bind:this={overB}></canvas>
+      {#if head >= 0 && head <= 100}<span class="head" style:left="{head}%"></span>{/if}
     </div>
   </div>
 </div>
@@ -155,6 +167,15 @@
   }
   .lane.drag {
     cursor: ew-resize;
+  }
+  .head {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--accent);
+    pointer-events: none;
   }
   canvas {
     position: absolute;

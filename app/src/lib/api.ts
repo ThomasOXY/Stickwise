@@ -524,7 +524,8 @@ export interface MixTimeline {
 export type MixIssue =
   | { kind: "overlap"; transition: number; clippedToBeat: number }
   | { kind: "stretchHigh"; transition: number; percent: number }
-  | { kind: "noGrid"; track: number };
+  | { kind: "noGrid"; track: number }
+  | { kind: "pastEnd"; transition: number; clippedToBeat: number };
 
 export interface MixLoad {
   doc: { tracks: MixTrack[]; transitions: MixTransitionDoc[] };
@@ -540,8 +541,8 @@ export const mix = {
   pause: () => invoke<void>("mix_pause"),
   seek: (secs: number) => invoke<void>("mix_seek", { secs }),
   stop: () => invoke<void>("mix_stop"),
-  saveTransition: (setId: number, index: number, transition: MixTransitionDoc) =>
-    invoke<MixLoad>("mix_save_transition", { setId, index, transition }),
+  saveTransition: (setId: number, index: number, fromId: number, toId: number, transition: MixTransitionDoc) =>
+    invoke<MixLoad>("mix_save_transition", { setId, index, fromId, toId, transition }),
   curvesFor: (technique: string, bars: number, keyBeat: number | null) =>
     invoke<[DeckCurves, DeckCurves]>("mix_curves_for", { technique, bars, keyBeat }),
   loop: (start: number | null, end: number | null) => invoke<void>("mix_loop", { start, end }),

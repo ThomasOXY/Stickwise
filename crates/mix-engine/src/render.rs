@@ -7,7 +7,8 @@
 //! track's beat.
 
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
 
 use crate::EngineError;
 use crate::beats::BeatMap;
@@ -23,11 +24,7 @@ use crate::timeline::{Timeline, beat_map};
 /// Where a transition's outgoing curves start: its start, or its earliest
 /// curve point before it.
 fn earliest_beat(t: &crate::doc::MixTransition) -> f64 {
-    let a = &t.a;
-    [&a.volume, &a.low, &a.mid, &a.high, &a.filter, &a.echo]
-        .iter()
-        .filter_map(|c| c.0.first().map(|p| p.beat))
-        .fold(0.0, f64::min)
+    t.earliest_beat()
 }
 
 /// A seek starts this much earlier and throws it away, so filters, echo and
@@ -76,16 +73,23 @@ struct OpenDone {
 struct Opener {
     tx: mpsc::Sender<OpenReq>,
     rx: mpsc::Receiver<OpenDone>,
+    /// The renderer's generation: requests from an older one are skipped unopened.
+    current: Arc<AtomicU64>,
 }
 
 impl Opener {
     fn start() -> Opener {
         let (tx, req_rx) = mpsc::channel::<OpenReq>();
         let (done_tx, rx) = mpsc::channel::<OpenDone>();
+        let current = Arc::new(AtomicU64::new(0));
+        let gen_now = current.clone();
         std::thread::Builder::new()
             .name("set-mix-opener".into())
             .spawn(move || {
                 for r in req_rx {
+                    if r.generation != gen_now.load(Ordering::Acquire) {
+                        continue;
+                    }
                     let result = Deck::new(Path::new(&r.path), r.rate).and_then(|mut d| d.seek(r.at, r.ratio).map(|()| d));
                     let done = OpenDone { generation: r.generation, segment: r.segment, track: r.track, result };
                     if done_tx.send(done).is_err() {
@@ -94,7 +98,7 @@ impl Opener {
                 }
             })
             .expect("opener thread");
-        Opener { tx, rx }
+        Opener { tx, rx, current }
     }
 }
 
@@ -121,6 +125,8 @@ pub struct Renderer {
     generation: u64,
     /// Decks that were not ready when their track came in.
     pub late_opens: u32,
+    /// Rendering a seek's pre-roll: decks are opened in line, not on the helper.
+    prerolling: bool,
 }
 
 impl Renderer {
@@ -146,6 +152,7 @@ impl Renderer {
             opener: None,
             generation: 0,
             late_opens: 0,
+            prerolling: false,
         })
     }
 
@@ -196,9 +203,17 @@ impl Renderer {
         self.opener = if on { self.opener.take().or_else(|| Some(Opener::start())) } else { None };
     }
 
+    fn bump_generation(&mut self) {
+        self.generation += 1;
+        if let Some(op) = &self.opener {
+            op.current.store(self.generation, Ordering::Release);
+        }
+    }
+
     fn reposition(&mut self, set_secs: f64) {
         self.chains.clear();
-        self.generation += 1;
+        self.bump_generation();
+        self.prerolling = true;
         self.limiter.reset();
         let target = self.frame(set_secs);
         self.pos = self.frame(set_secs - PREROLL_SECS).min(target);
@@ -207,6 +222,7 @@ impl Renderer {
             let n = ((target - self.pos) as usize).min(BLOCK);
             self.render_block(&mut scratch[..n * 2]);
         }
+        self.prerolling = false;
     }
 
     /// Swap in an edited set, keeping the position.
@@ -222,7 +238,7 @@ impl Renderer {
         self.timeline = Timeline::build(&doc);
         self.doc = doc;
         self.chains.clear();
-        self.generation += 1;
+        self.bump_generation();
         // The loop stays, clamped to the new length.
         let rate = self.rate as f64;
         let region = self.looping.map(|(a, b)| (a as f64 / rate, b as f64 / rate));
@@ -302,7 +318,8 @@ impl Renderer {
         let seg = self.timeline.segments[segment].clone();
         let track = &self.doc.tracks[seg.track];
         let rate = self.rate as f32;
-        let ahead = at_set < seg.set_start;
+        // The helper only for decks coming in seconds from now, not within a pre-roll.
+        let ahead = at_set < seg.set_start && !self.prerolling;
         if ahead && let Some(op) = &self.opener {
             let req = OpenReq {
                 generation: self.generation,
@@ -356,13 +373,34 @@ impl Renderer {
     /// Hand decks the helper finished to their chains.
     fn collect_opened(&mut self) {
         let Some(op) = &self.opener else { return };
-        let done: Vec<OpenDone> = op.rx.try_iter().collect();
+        let mut done = Vec::new();
+        loop {
+            match op.rx.try_recv() {
+                Ok(d) => done.push(d),
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    // The helper is gone: open in line from now on; waiting decks are reopened.
+                    self.opener = None;
+                    self.chains.retain(|c| !c.waiting);
+                    break;
+                }
+            }
+        }
+        let now = self.position();
         for d in done {
             if d.generation != self.generation {
                 continue;
             }
             match d.result {
-                Ok(deck) => {
+                Ok(mut deck) => {
+                    let seg = self.timeline.segments[d.segment].clone();
+                    // Arrived after its track came in: catch up to where it should be.
+                    if now > seg.set_start
+                        && let Err(e) = deck.seek(seg.track_time(now), seg.ratio)
+                    {
+                        self.fail(d.track, e);
+                        continue;
+                    }
                     if let Some(c) = self.chains.iter_mut().find(|c| c.segment == d.segment && c.waiting) {
                         c.deck = Some(deck);
                         c.waiting = false;
@@ -677,6 +715,24 @@ pub(crate) mod tests {
         let n = got.len().min(all.len());
         let diff = got[..n].iter().zip(&all[..n]).map(|(a, b)| (a - b) * (a - b)).sum::<f32>() / n as f32;
         assert!(10.0 * diff.max(1e-20).log10() < -50.0);
+    }
+
+    #[test]
+    fn seeking_into_a_transition_with_background_opening_stays_in_sync() {
+        let d = tempfile::tempdir().unwrap();
+        let mut sync = Renderer::new(doc(d.path()), RATE).unwrap();
+        let mut bg = Renderer::new(doc(d.path()), RATE).unwrap();
+        bg.set_background_open(true);
+        for at in [7.5, 8.5, 9.9] {
+            sync.seek(at);
+            bg.seek(at);
+            let mut a = vec![0.0; RATE as usize * 2];
+            let mut b = vec![0.0; RATE as usize * 2];
+            sync.render(&mut a);
+            bg.render(&mut b);
+            let diff = a.iter().zip(&b).map(|(x, y)| (x - y) * (x - y)).sum::<f32>() / a.len() as f32;
+            assert!(10.0 * diff.max(1e-20).log10() < -50.0, "at {at}");
+        }
     }
 
     #[test]

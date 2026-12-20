@@ -34,6 +34,8 @@ export class MixEditor {
   /** A preview stops here (set seconds). */
   private stopAt: number | null = null;
   private saveSeq = 0;
+  /** Saves run one after another, so the library ends with the last edit. */
+  private saving: Promise<void> = Promise.resolve();
   private offs: Promise<() => void>[];
 
   constructor() {
@@ -68,9 +70,12 @@ export class MixEditor {
     if (setId !== this.setId) this.reset(setId);
     this.busy = true;
     try {
-      this.data = await mix.load(setId, opts);
-      this.sel = Math.min(this.sel, Math.max(0, this.data.doc.transitions.length - 1));
+      const data = await mix.load(setId, opts);
+      if (setId !== this.setId) return; // another set meanwhile
+      this.data = data;
+      this.sel = Math.min(this.sel, Math.max(0, data.doc.transitions.length - 1));
     } catch (e) {
+      if (setId !== this.setId) return;
       this.data = null;
       app.error = t("planner.mix.error", { error: String(e) });
     } finally {
@@ -147,6 +152,8 @@ export class MixEditor {
     try {
       await mix.play(this.setId, secs);
       this.playing = true;
+      // A loop set before the player existed (or for another region) applies now.
+      if (this.looping) this.applyLoop();
     } catch (e) {
       app.error = t("planner.mix.error", { error: String(e) });
     }
@@ -196,11 +203,16 @@ export class MixEditor {
   }
 
   toggleLoop() {
-    this.looping = !this.looping;
-    if (this.looping) {
-      this.stopAt = null;
-      this.applyLoop();
-    } else mix.loop(null, null);
+    if (this.looping) return this.stopLoop();
+    this.looping = true;
+    this.stopAt = null;
+    this.applyLoop();
+  }
+
+  stopLoop() {
+    if (!this.looping) return;
+    this.looping = false;
+    mix.loop(null, null);
   }
 
   private applyLoop() {
@@ -215,20 +227,31 @@ export class MixEditor {
 
   /**
    * Change the selected transition. `save: false` while a drag is going on
-   * (call `commit()` when it ends); the history keeps the state before.
+   * (the gesture's last call saves); `record` keeps the state before in the
+   * history (the first call of a gesture). A change that changes nothing is
+   * dropped.
    */
-  edit(fn: (t: MixTransitionDoc) => void, opts: { save?: boolean; record?: boolean } = {}) {
-    const cur = this.transition;
-    if (!cur || !this.data) return;
-    if (opts.record !== false) {
-      this.history.push(this.sel, cur);
-      this.syncHistory();
-    }
+  edit(fn: (t: MixTransitionDoc) => void, opts: { save?: boolean; record?: boolean } = {}): boolean {
+    return this.editAt(this.sel, fn, opts);
+  }
+
+  /** False when nothing changed (and nothing was recorded or saved). */
+  editAt(index: number, fn: (t: MixTransitionDoc) => void, opts: { save?: boolean; record?: boolean } = {}): boolean {
+    const cur = this.data?.doc.transitions[index];
+    if (!cur || !this.data) return false;
+    const before = $state.snapshot(cur) as MixTransitionDoc;
     const next = $state.snapshot(cur) as MixTransitionDoc;
     fn(next);
+    const same = JSON.stringify({ ...next, edited: true }) === JSON.stringify({ ...before, edited: true });
+    if (same && opts.record !== false) return false;
+    if (opts.record !== false) {
+      this.history.push(index, before);
+      this.syncHistory();
+    }
     next.edited = true;
-    this.data.doc.transitions[this.sel] = next;
-    if (opts.save !== false) this.save(this.sel, next);
+    this.data.doc.transitions[index] = next;
+    if (opts.save !== false) this.save(index, next);
+    return true;
   }
 
   /** Save the selected transition (after a drag). */
@@ -237,15 +260,23 @@ export class MixEditor {
     if (cur) this.save(this.sel, $state.snapshot(cur) as MixTransitionDoc);
   }
 
-  private async save(index: number, tr: MixTransitionDoc) {
-    if (this.setId == null) return;
+  private save(index: number, tr: MixTransitionDoc) {
+    const setId = this.setId;
+    const tracks = this.data?.doc.tracks;
+    const from = tracks?.[index]?.id;
+    const to = tracks?.[index + 1]?.id;
+    if (setId == null || from == null || to == null) return;
     const seq = ++this.saveSeq;
-    try {
-      const res = await mix.saveTransition(this.setId, index, tr);
-      if (seq === this.saveSeq) this.data = res;
-    } catch (e) {
-      app.error = String(e);
-    }
+    this.saving = this.saving.then(async () => {
+      try {
+        const res = await mix.saveTransition(setId, index, from, to, tr);
+        if (seq !== this.saveSeq || setId !== this.setId) return;
+        this.data = res;
+        if (this.looping) this.applyLoop();
+      } catch (e) {
+        if (setId === this.setId) app.error = String(e);
+      }
+    });
   }
 
   private put(r: { index: number; t: MixTransitionDoc } | null) {
@@ -254,6 +285,7 @@ export class MixEditor {
     this.sel = r.index;
     this.save(r.index, r.t);
     this.syncHistory();
+    if (this.looping) this.applyLoop();
   }
 
   private current = (i: number) => $state.snapshot(this.data!.doc.transitions[i]) as MixTransitionDoc;
@@ -273,10 +305,11 @@ export class MixEditor {
 
   /** New technique or length: its default curves (start and cue-in stay). */
   private async regenerate(technique: string, bars: number) {
+    const index = this.sel;
     const cur = this.transition;
     if (!cur) return;
     const [a, b] = await mix.curvesFor(technique, bars, cur.keyBeat);
-    this.edit((t) => {
+    this.editAt(index, (t) => {
       t.technique = technique;
       t.bars = bars;
       t.a = a;

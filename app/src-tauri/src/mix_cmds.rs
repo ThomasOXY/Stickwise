@@ -347,18 +347,28 @@ fn refresh_player(app: &AppHandle, set_id: i64, doc: &MixDoc) -> CmdResult<()> {
     Ok(())
 }
 
-/// Store the DJ's version of transition `index` (from track `index` to
-/// `index + 1` of the mix) and return the set as it now plays.
+/// Store the DJ's version of transition `index`, the one from track
+/// `from_id` to `to_id` (refused if the set has changed under the editor),
+/// as checked (a clipped start is stored clipped), and return the set as it
+/// now plays.
 #[tauri::command]
-pub async fn mix_save_transition(app: AppHandle, set_id: i64, index: usize, transition: MixTransition) -> CmdResult<MixLoadDto> {
+pub async fn mix_save_transition(
+    app: AppHandle,
+    set_id: i64,
+    index: usize,
+    from_id: i64,
+    to_id: i64,
+    transition: MixTransition,
+) -> CmdResult<MixLoadDto> {
     blocking(move || {
-        let (doc, _, _) = build(&app, set_id, params(None, None), false)?;
-        let (Some(a), Some(b)) = (doc.tracks.get(index), doc.tracks.get(index + 1)) else {
+        let (doc, _, missing) = build(&app, set_id, params(None, None), false)?;
+        let pair = (doc.tracks.get(index).map(|t| t.id), doc.tracks.get(index + 1).map(|t| t.id));
+        if pair != (Some(from_id), Some(to_id)) {
             return Err(i18n::t!("app.mix.badIndex"));
-        };
-        let body = serde_json::to_string(&transition).map_err(crate::commands::err)?;
-        lib(&app, |l| l.save_set_transition(set_id, a.id, b.id, &body, transition.edited))?;
-        let (doc, issues, missing) = build(&app, set_id, params(None, None), false)?;
+        }
+        let (doc, issues) = apply_edit(&doc, index, transition);
+        let body = serde_json::to_string(&doc.transitions[index]).map_err(crate::commands::err)?;
+        lib(&app, |l| l.save_set_transition(set_id, from_id, to_id, &body, doc.transitions[index].edited))?;
         refresh_player(&app, set_id, &doc)?;
         Ok(MixLoadDto { timeline: timeline_dto(&doc), doc, issues, missing })
     })

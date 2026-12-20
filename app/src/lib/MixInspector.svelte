@@ -2,7 +2,7 @@
   import { Pause, Play, Redo2, Repeat, RotateCcw, Undo2 } from "@lucide/svelte";
   import { t } from "./i18n.svelte";
   import type { MixEditor } from "./mixEditor.svelte";
-  import { LANES, LANE_FLOOR_DB, deckAt, valueLabel } from "./mixMath";
+  import { LANES, LANE_FLOOR_DB, deckAt, lengthBeats, valueLabel } from "./mixMath";
 
   let { ed }: { ed: MixEditor } = $props();
 
@@ -34,10 +34,10 @@
       </div>
     </div>
     <div class="group">
-      <span class="eyebrow">{t("planner.editor.length")}</span>
-      <div class="seg">
+      <span class="eyebrow">{t("planner.editor.length")} · {t("planner.editor.realLength", { bars: Math.round(lengthBeats(tr) / 4) })}</span>
+      <div class="seg" title={tr.technique === "long-blend" ? undefined : t("planner.editor.lengthFixed")}>
         {#each LENGTHS as n}
-          <button class:on={tr.bars === n} onclick={() => ed.setBars(n)}>{n}</button>
+          <button class:on={tr.technique === "long-blend" && tr.bars === n} disabled={tr.technique !== "long-blend"} onclick={() => ed.setBars(n)}>{n}</button>
         {/each}
       </div>
     </div>

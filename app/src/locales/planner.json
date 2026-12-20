@@ -159,7 +159,8 @@
       "overlap": "{from} → {to}: přechod posunut, aby nezačal dřív, než skončí předchozí",
       "applyFirst": "Nejdřív použij navržené pořadí, pak si přechody poslechneš",
       "error": "Mix nejde přehrát: {error}",
-      "trackMissing": "Skladba chybí na disku, přechod se nedá přehrát"
+      "trackMissing": "Skladba chybí na disku, přechod se nedá přehrát",
+      "pastEnd": "{from} → {to}: přechod by přesáhl konec skladby, posunut dřív"
     },
     "editor": {
       "plan": "Plán",
@@ -206,7 +207,9 @@
         "drop-swap": "Drop swap",
         "double-drop": "Double drop",
         "echo-out": "Echo out"
-      }
+      },
+      "lengthFixed": "Délka platí jen pro dlouhý blend; tahle technika má délku danou strukturou skladeb",
+      "realLength": "{bars} taktů"
     }
   },
   "en": {
@@ -358,7 +361,8 @@
       "overlap": "{from} → {to}: moved so it does not start before the previous transition ends",
       "applyFirst": "Apply the suggested order first, then listen to the transitions",
       "error": "Cannot play the mix: {error}",
-      "trackMissing": "A track is missing on disk; this transition can't be played"
+      "trackMissing": "A track is missing on disk; this transition can't be played",
+      "pastEnd": "{from} → {to}: the transition would run past the end of the track; moved earlier"
     },
     "editor": {
       "plan": "Plan",
@@ -405,7 +409,9 @@
         "drop-swap": "Drop swap",
         "double-drop": "Double drop",
         "echo-out": "Echo out"
-      }
+      },
+      "lengthFixed": "Length applies to the long blend only; this technique's length follows the tracks' structure",
+      "realLength": "{bars} bars"
     }
   },
   "de": {
@@ -557,7 +563,8 @@
       "overlap": "{from} → {to}: verschoben, damit er nicht vor dem Ende des vorigen Übergangs beginnt",
       "applyFirst": "Übernimm zuerst die vorgeschlagene Reihenfolge, dann kannst du die Übergänge anhören",
       "error": "Der Mix lässt sich nicht abspielen: {error}",
-      "trackMissing": "Ein Track fehlt auf der Platte; dieser Übergang lässt sich nicht abspielen"
+      "trackMissing": "Ein Track fehlt auf der Platte; dieser Übergang lässt sich nicht abspielen",
+      "pastEnd": "{from} → {to}: der Übergang würde über das Ende des Tracks laufen; vorverlegt"
     },
     "editor": {
       "plan": "Plan",
@@ -604,7 +611,9 @@
         "drop-swap": "Drop Swap",
         "double-drop": "Double Drop",
         "echo-out": "Echo Out"
-      }
+      },
+      "lengthFixed": "Die Länge gilt nur für den langen Blend; diese Technik folgt der Struktur der Tracks",
+      "realLength": "{bars} Takte"
     }
   }
 }

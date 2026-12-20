@@ -1,5 +1,6 @@
 <script lang="ts">
   import { TriangleAlert } from "@lucide/svelte";
+  import { onDestroy } from "svelte";
   import CurveLane from "./CurveLane.svelte";
   import { keyColor } from "./format";
   import { t } from "./i18n.svelte";
@@ -17,7 +18,14 @@
   const tr = $derived(ed.transition);
   const a = $derived(data?.doc.tracks[ed.sel]);
   const b = $derived(data?.doc.tracks[ed.sel + 1]);
-  const win = $derived(ed.window);
+  // The window freezes while something is dragged, so the scale does not move under the pointer.
+  let laneDrag = false;
+  let startDrag = false;
+  let win = $state({ x0: -32, x1: 96 });
+  $effect(() => {
+    const w = ed.window;
+    if (!laneDrag && !startDrag) win = w;
+  });
   const keyOf = (id: number | undefined) => (id != null ? app.trackById.get(id)?.key ?? "" : "");
 
   $effect(() => {
@@ -27,26 +35,32 @@
 
   // A drag sends many changes: the history keeps the state before it, the
   // library gets the result when it ends.
-  let laneDrag = false;
   function laneChange(deck: "a" | "b", points: MixPoint[], done: boolean) {
     const lane = ed.lane;
-    ed.edit((x) => {
+    const applied = ed.edit((x) => {
       (deck === "a" ? x.a : x.b)[lane] = points;
     }, { save: done, record: !laneDrag });
-    laneDrag = !done;
+    laneDrag = done ? false : laneDrag || applied;
+    if (done) win = ed.window;
   }
 
-  let startDrag = false;
   function startChange(beat: number, done: boolean) {
-    ed.edit((x) => {
+    const applied = ed.edit((x) => {
       x.startAtBeat = beat;
     }, { save: done, record: !startDrag });
-    startDrag = !done;
+    startDrag = done ? false : startDrag || applied;
+    if (done) win = ed.window;
   }
 
+  // Leaving the editor: the Plan view has no loop.
+  onDestroy(() => ed.stopLoop());
+
+  const TEXT_INPUTS = new Set(["text", "search", "number", "email", "url", "password"]);
   function onKey(e: KeyboardEvent) {
     const el = e.target as HTMLElement;
-    if (el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || el?.isContentEditable) return;
+    const typing = (el instanceof HTMLInputElement && TEXT_INPUTS.has(el.type)) || el?.tagName === "TEXTAREA" || el?.isContentEditable;
+    const overlay = app.toolsOpen || app.syncOpen || app.exportOpen || app.writeOpen || app.formatOpen || app.peerOpen || app.settingsFor !== undefined;
+    if (typing || overlay || e.repeat) return;
     if (e.code === "Space") {
       e.preventDefault();
       ed.playTransition();

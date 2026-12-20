@@ -72,20 +72,30 @@
     const el = e.currentTarget as SVGElement;
     el.setPointerCapture(e.pointerId);
     let moved: MixPoint[] = points.map((p) => ({ ...p }));
+    let changed = false;
     const move = (ev: PointerEvent) => {
       const p = at(ev, ev.shiftKey);
       const lo = moved[i - 1]?.beat ?? -Infinity;
       const hi = moved[i + 1]?.beat ?? Infinity;
-      moved = moved.map((q, k) => (k === i ? { ...q, beat: Math.min(hi, Math.max(lo, p.beat)), value: p.value } : q));
+      const beat = Math.min(hi, Math.max(lo, p.beat));
+      if (beat === moved[i].beat && p.value === moved[i].value) return;
+      moved = moved.map((q, k) => (k === i ? { ...q, beat, value: p.value } : q));
+      changed = true;
       onchange(moved, false);
     };
-    const up = () => {
+    // A click that does not move the point changes nothing (no edit, no save).
+    const end = () => {
       el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      onchange(moved, true);
+      el.removeEventListener("pointerup", end);
+      el.removeEventListener("pointercancel", end);
+      el.removeEventListener("lostpointercapture", end);
+      if (changed) onchange(moved, true);
+      changed = false;
     };
     el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+    el.addEventListener("lostpointercapture", end);
   }
 
   function reshape(e: MouseEvent, i: number) {

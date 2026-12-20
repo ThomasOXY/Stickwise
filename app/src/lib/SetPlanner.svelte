@@ -216,6 +216,7 @@
     for (const i of mixData.issues) {
       if (i.kind === "stretchHigh") w.push(t("planner.mix.stretchHigh", { from: name(i.transition), to: name(i.transition + 1), percent: Math.abs(i.percent).toFixed(1) }));
       else if (i.kind === "noGrid") w.push(t("planner.mix.noGrid", { title: name(i.track) }));
+      else if (i.kind === "pastEnd") w.push(t("planner.mix.pastEnd", { from: name(i.transition), to: name(i.transition + 1) }));
       else w.push(t("planner.mix.overlap", { from: name(i.transition), to: name(i.transition + 1) }));
     }
     return w;
@@ -271,6 +272,16 @@
   const maxPitch = $derived(Math.max(0, ...(plan?.transitions ?? []).map((t) => Math.abs(t.pitchPercent))));
   const lenMax = $derived(Math.max(60, Math.ceil(poolMinutes / 5) * 5, minutes));
 </script>
+
+<svelte:window
+  onkeydown={(e) => {
+    // Space plays the set in the Plan view (the Mix view has its own keys).
+    const el = e.target as HTMLElement;
+    if (view !== "plan" || e.code !== "Space" || e.repeat || el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || app.toolsOpen || !mixData) return;
+    e.preventDefault();
+    togglePlay();
+  }}
+/>
 
 <section class="planner" class:mixview={view === "mix"}>
   {#if view === "mix"}

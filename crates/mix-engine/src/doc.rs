@@ -178,6 +178,16 @@ pub struct MixTransition {
 }
 
 impl MixTransition {
+    /// Where the outgoing curves start: 0, or the earliest A point before it
+    /// (an echo sent early).
+    pub fn earliest_beat(&self) -> f64 {
+        let a = &self.a;
+        [&a.volume, &a.low, &a.mid, &a.high, &a.filter, &a.echo]
+            .iter()
+            .filter_map(|c| c.0.first().map(|p| p.beat))
+            .fold(0.0, f64::min)
+    }
+
     /// Real length in beats: up to where the outgoing track's volume reaches
     /// 0 (spec 6.1); the asked-for blend when the curve never gets there.
     pub fn length_beats(&self) -> f64 {
@@ -211,6 +221,8 @@ pub enum Issue {
     StretchHigh { transition: usize, percent: f64 },
     /// The track has no beat grid; it plays unstretched on a 120 BPM guess.
     NoGrid { track: usize },
+    /// The transition would run past the end of the outgoing track; moved earlier.
+    PastEnd { transition: usize, clipped_to_beat: f64 },
 }
 
 /// Check a set and fix what can be fixed: a transition that would start
@@ -224,14 +236,30 @@ pub fn validate(doc: &mut MixDoc) -> Vec<Issue> {
         }
     }
     let n = doc.transitions.len().min(doc.tracks.len().saturating_sub(1));
-    for k in 1..n {
+    for k in 0..n {
+        // A transition must end before the outgoing track does.
+        let a = &doc.tracks[k];
+        if a.beats.len() >= 2 && a.duration > 0.0 {
+            let last = crate::timeline::beat_map(a).beat_at(a.duration * 1000.0);
+            let t = &mut doc.transitions[k];
+            if t.start_at_beat + t.length_beats() > last {
+                let clipped = ((last - t.length_beats()) / 4.0).floor() * 4.0;
+                t.start_at_beat = clipped.max(0.0);
+                issues.push(Issue::PastEnd { transition: k, clipped_to_beat: t.start_at_beat });
+            }
+        }
+        if k == 0 {
+            continue;
+        }
         // The previous transition ends this many beats into track k
-        // (beat-matched, so beats count the same on both decks).
+        // (beat-matched, so beats count the same on both decks); this one's
+        // curves, early points included, start after it.
         let prev = &doc.transitions[k - 1];
         let end = prev.cue_in_beat + prev.length_beats();
         let t = &mut doc.transitions[k];
-        if t.start_at_beat < end {
-            let clipped = (end / 4.0).ceil() * 4.0;
+        let early = t.earliest_beat();
+        if t.start_at_beat + early < end {
+            let clipped = ((end - early) / 4.0).ceil() * 4.0;
             t.start_at_beat = clipped;
             issues.push(Issue::Overlap { transition: k, clipped_to_beat: clipped });
         }
@@ -328,6 +356,36 @@ mod tests {
         doc.transitions[1].start_at_beat = 10.0;
         validate(&mut doc);
         assert_eq!(doc.transitions[1].start_at_beat, 68.0);
+    }
+
+    #[test]
+    fn early_points_count_for_overlaps_and_ends_are_kept() {
+        let mut doc = MixDoc {
+            tracks: vec![track(124.0), track(124.0), track(124.0)],
+            transitions: vec![blend(256.0, 0.0, 64.0), blend(64.0, 0.0, 64.0)],
+        };
+        // An echo sent 8 beats before transition 1: it would reach into transition 0.
+        doc.transitions[1].a.echo = Curve::new(&[(-8.0, 1.0, Shape::Hold)]);
+        let issues = validate(&mut doc);
+        assert!(issues.contains(&Issue::Overlap { transition: 1, clipped_to_beat: 72.0 }));
+        // Track 0 is 300 s at 124 BPM = 620 beats: a 64-beat blend from 600 runs past its end.
+        let mut doc = MixDoc {
+            tracks: vec![long(124.0, 300.0), long(124.0, 300.0)],
+            transitions: vec![blend(600.0, 0.0, 64.0)],
+        };
+        let issues = validate(&mut doc);
+        assert!(matches!(issues[0], Issue::PastEnd { transition: 0, .. }), "{issues:?}");
+        assert!(doc.transitions[0].start_at_beat + 64.0 <= 620.0);
+    }
+
+    fn long(bpm: f64, secs: f64) -> MixTrack {
+        let period = 60_000.0 / bpm;
+        MixTrack {
+            bpm,
+            duration: secs,
+            beats: (0..((secs * 1000.0 / period) as u32)).map(|k| ((k as f64 * period) as u32, (k % 4 + 1) as u16)).collect(),
+            ..Default::default()
+        }
     }
 
     #[test]
