@@ -190,6 +190,14 @@
       "mirrorCancelled": "Zrcadlení zrušeno, nic se nezměnilo.",
       "mirrorStopped": "Zrcadlení zastaveno.",
       "mirrorFailed": "Zrcadlení s {name} se nepovedlo: {error}"
+    },
+    "mix": {
+      "noSet": "Set nebyl nalezen.",
+      "badIndex": "Přechod v setu neexistuje (set se mezitím změnil).",
+      "exportLabel": "Export mixu: {name}",
+      "exportStopped": "Export zastaven.",
+      "exportFailed": "Export se nepovedl: {error}",
+      "exportSilent": "Bez zvuku (soubor nejde otevřít): {list}"
     }
   },
   "en": {
@@ -369,6 +377,14 @@
       "mirrorCancelled": "Mirroring cancelled, nothing changed.",
       "mirrorStopped": "Mirroring stopped.",
       "mirrorFailed": "Mirroring with {name} failed: {error}"
+    },
+    "mix": {
+      "noSet": "Set not found.",
+      "badIndex": "That transition is not in the set (the set has changed).",
+      "exportLabel": "Mix export: {name}",
+      "exportStopped": "Export stopped.",
+      "exportFailed": "Export failed: {error}",
+      "exportSilent": "Silent (file cannot be opened): {list}"
     }
   },
   "de": {
@@ -548,6 +564,14 @@
       "mirrorCancelled": "Spiegeln abgebrochen, nichts wurde geändert.",
       "mirrorStopped": "Spiegeln gestoppt.",
       "mirrorFailed": "Spiegeln mit {name} fehlgeschlagen: {error}"
+    },
+    "mix": {
+      "noSet": "Set nicht gefunden.",
+      "badIndex": "Diesen Übergang gibt es im Set nicht (das Set hat sich geändert).",
+      "exportLabel": "Mix-Export: {name}",
+      "exportStopped": "Export abgebrochen.",
+      "exportFailed": "Export fehlgeschlagen: {error}",
+      "exportSilent": "Stumm (Datei lässt sich nicht öffnen): {list}"
     }
   }
 }

@@ -73,7 +73,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if ((e.target as HTMLElement)?.tagName === "INPUT" || app.toolsOpen) return;
+    if ((e.target as HTMLElement)?.tagName === "INPUT" || app.studio || app.toolsOpen) return;
     if (e.key === "z" && e.metaKey) {
       e.preventDefault();
       app.undoGrid();

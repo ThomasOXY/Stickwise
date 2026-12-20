@@ -9,6 +9,8 @@
 
 pub mod folders;
 mod import;
+pub mod mik;
+pub mod mix;
 pub mod peer;
 pub mod transfer;
 
@@ -65,6 +67,8 @@ pub struct Track {
     pub anlz: String,
     pub artwork: String,
     pub rb_id: String,
+    /// Mixed In Key energy from the file's tags (1..=10), 0 = none.
+    pub energy_tag: u8,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -140,7 +144,7 @@ CREATE TABLE IF NOT EXISTS cue_backups (track_id INTEGER PRIMARY KEY, cues TEXT 
 ";
 
 const TRACK_COLUMNS: &str = "id, path, title, artist, album, genre, label, remixer, key, bpm, duration, bitrate, \
-    sample_rate, sample_depth, rating, color, comment, year, track_number, date_added, anlz, artwork, rb_id";
+    sample_rate, sample_depth, rating, color, comment, year, track_number, date_added, anlz, artwork, rb_id, energy_tag";
 
 fn track_from_row(r: &rusqlite::Row) -> rusqlite::Result<Track> {
     Ok(Track {
@@ -167,6 +171,7 @@ fn track_from_row(r: &rusqlite::Row) -> rusqlite::Result<Track> {
         anlz: r.get(20)?,
         artwork: r.get(21)?,
         rb_id: r.get(22)?,
+        energy_tag: r.get(23)?,
     })
 }
 

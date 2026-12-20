@@ -120,12 +120,62 @@ pub fn start_fingerprints(app: AppHandle) {
         .spawn(move || {
             let mut all = true;
             let mut unreadable = Unreadable::default();
+            let mut energy_skip = std::collections::HashSet::new();
             loop {
                 fingerprint_pass(&app, all, &mut unreadable);
+                energy_pass(&app, &mut energy_skip);
                 all = false;
                 std::thread::sleep(RESCAN);
             }
         });
+}
+
+/// Files read for energy per pass, so the next fingerprint pass is not held up.
+const ENERGY_PER_PASS: usize = 500;
+/// A tag read that takes longer is given up on for this session.
+const ENERGY_STALL: Duration = Duration::from_secs(10);
+
+/// Whether macOS keeps only a placeholder of the file (iCloud and the like):
+/// reading it would start a download.
+fn dataless(m: &std::fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    const SF_DATALESS: u32 = 0x4000_0000;
+    m.st_flags() & SF_DATALESS != 0
+}
+
+/// Read the Mixed In Key energy of tracks whose tags were never read for it
+/// (tracks from before it was read, rekordbox imports). Files that are not
+/// there (a drive not plugged in) or only placeholders wait for a later
+/// pass; files whose tags can't be read, or hang, are skipped this session.
+fn energy_pass(app: &AppHandle, skip: &mut std::collections::HashSet<i64>) {
+    let Ok(todo) = lib(app, |l| l.tracks_missing_energy_scan()) else { return };
+    let mut found = false;
+    let todo: Vec<_> = todo.into_iter().filter(|(id, _)| !skip.contains(id)).take(ENERGY_PER_PASS).collect();
+    for (id, path) in todo {
+        match std::fs::metadata(&path) {
+            Ok(m) if !dataless(&m) => {}
+            _ => continue,
+        }
+        let (tx, rx) = mpsc::channel();
+        let p = path.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(library::folders::read_energy(Path::new(&p)));
+        });
+        match rx.recv_timeout(ENERGY_STALL) {
+            Ok(Some(energy)) => {
+                found |= energy > 0;
+                if lib(app, |l| l.set_energy_tag(id, energy)).is_err() {
+                    return;
+                }
+            }
+            _ => {
+                skip.insert(id);
+            }
+        }
+    }
+    if found {
+        let _ = app.emit("library-changed", ());
+    }
 }
 
 fn mtime(m: &std::fs::Metadata) -> i64 {

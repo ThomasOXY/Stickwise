@@ -173,6 +173,10 @@
     else audio.pause();
   }
 
+  export function pause() {
+    audio?.pause();
+  }
+
   export function zoom(factor: number) {
     span = Math.min(MAX_SPAN, Math.max(MIN_SPAN, span * factor));
   }

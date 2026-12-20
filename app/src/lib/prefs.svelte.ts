@@ -27,6 +27,8 @@ export interface Prefs {
     keepOrder: boolean;
     /** `only`, `hot` or `memory`. */
     cueMode: string;
+    /** The planner's last view: the plan or the mix editor. */
+    view: "plan" | "mix";
   };
   export: {
     numbered: boolean;
@@ -74,7 +76,7 @@ export const DUPLICATES = [
 export const DEFAULTS: Prefs = {
   general: { helpers: true, language: "auto" },
   stick: { flat: true, writeSettings: true, engine: null },
-  planner: { minutes: 60, level: "advanced", curve: "peak", keepOrder: true, cueMode: "only" },
+  planner: { minutes: 60, level: "advanced", curve: "peak", keepOrder: true, cueMode: "only", view: "plan" },
   export: { numbered: true, artistTitle: true, m3u: true, history: false, duplicates: "clone" },
 };
 

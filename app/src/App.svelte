@@ -87,25 +87,35 @@
       }
     }
     if (typing || app.toolsOpen || app.exportOpen || app.writeOpen || app.syncOpen || app.formatOpen || app.peerOpen || app.cloudFor != null || app.pairRequest || app.offerRequest || app.mirrorRequest || updates.open || access.open || app.settingsFor !== undefined) return;
-    if (e.code === "Space") {
+    // In the planner, Space plays the mix (its own handler).
+    if (e.code === "Space" && app.view !== "planner") {
       e.preventDefault();
       deck?.toggle();
-    } else if (e.key === "+" || e.key === "=") {
+    } else if ((e.key === "+" || e.key === "=") && !app.studio) {
       deck?.zoom(1 / 1.5);
-    } else if (e.key === "-") {
+    } else if (e.key === "-" && !app.studio) {
       deck?.zoom(1.5);
     }
   }
+  // The deck is hidden in the studio: it must not keep playing under the mix.
+  $effect(() => {
+    if (app.studio) deck?.pause();
+  });
 </script>
 
 <svelte:window onkeydown={onKey} />
 
-<div class="window">
-  <Rail />
-  <Sidebar />
+<div class="window" class:studio={app.studio}>
+  <!-- Hidden, not removed, in the studio: they keep their state. -->
+  <div class="chrome" class:gone={app.studio}>
+    <Rail />
+    <Sidebar />
+  </div>
   <main>
     {#if app.data}
-      {#if app.isLibrary}<LibraryHeader />{:else}<StickHeader />{/if}
+      {#if !app.studio}
+        {#if app.isLibrary}<LibraryHeader />{:else}<StickHeader />{/if}
+      {/if}
       <div class="content">
         {#if app.view === "health"}
           <HealthReport />
@@ -127,7 +137,8 @@
       <EmptyState />
     {/if}
     <!-- Outside the source views: switching library / stick does not stop playback. -->
-    {#if app.data || app.deck}<Deck bind:this={deck} />{/if}
+    <!-- Hidden, not removed, in the studio: the deck keeps its state. -->
+    {#if app.data || app.deck}<div class="deckwrap" class:gone={app.studio}><Deck bind:this={deck} /></div>{/if}
   </main>
 </div>
 
@@ -214,5 +225,13 @@
     border-color: rgb(89 201 138 / 0.45);
     background: #17251d;
     color: #bfe8cf;
+  }
+  .deckwrap,
+  .chrome {
+    display: contents;
+  }
+  .deckwrap.gone,
+  .chrome.gone {
+    display: none;
   }
 </style>

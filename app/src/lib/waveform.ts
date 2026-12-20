@@ -185,3 +185,65 @@ export function paint(canvas: HTMLCanvasElement, w: Waveform, rate: number, t0: 
   ctx.putImageData(img, 0, 0);
   return ctx;
 }
+
+/**
+ * Paint track seconds [t0, t1] of `w` (`rate` columns per second) into
+ * device-pixel columns [xa, xb) and rows [y0, y0 + h) of an image buffer `W`
+ * pixels wide, mirrored around the region's centre line. `shade(x)` (0..1)
+ * darkens a column — a deck turned down.
+ */
+export function paintRegion(
+  px: Uint32Array,
+  W: number,
+  w: Waveform,
+  rate: number,
+  t0: number,
+  t1: number,
+  xa: number,
+  xb: number,
+  y0: number,
+  h: number,
+  shade?: (x: number) => number,
+) {
+  const n = columnCount(w);
+  const cols = xb - xa;
+  if (cols <= 0 || t1 <= t0) return;
+  const colsPerPx = ((t1 - t0) * rate) / cols;
+  const rows = Math.floor(px.length / W);
+  const mid = y0 + h / 2;
+  const half = h / 2 - 1;
+  const three = w.kind === "three-band";
+  // Colours per darkness step, computed once.
+  const cache = new Map<number, [number, number, number]>();
+  const shadeOf = (k: number) => {
+    let c = cache.get(k);
+    if (!c) {
+      const f = k / 32;
+      const d = (x: Rgb): Rgb => [x[0] * f, x[1] * f, x[2] * f];
+      c = [pack(d(LOW)), pack(d(MID)), pack(d(HIGH))];
+      cache.set(k, c);
+    }
+    return c;
+  };
+  for (let x = Math.max(0, xa); x < Math.min(W, xb); x++) {
+    const a = t0 * rate + (x - xa) * colsPerPx;
+    const s = sampleRange(w, a, a + colsPerPx, n);
+    if (!s) continue;
+    const k = shade ? Math.round(Math.max(0, Math.min(1, shade(x))) * 32) : 32;
+    const dim = (c: Rgb): Rgb => [(c[0] * k) / 32, (c[1] * k) / 32, (c[2] * k) / 32];
+    const top = Math.max(0, Math.round(mid - s.h * half));
+    const bottom = Math.min(rows, Math.round(mid + s.h * half));
+    if (three) {
+      const [cLow, cMid, cHigh] = shadeOf(k);
+      const yMid = s.mid * half;
+      const yLow = s.low * half;
+      for (let y = top; y < bottom; y++) {
+        const d = Math.abs(y + 0.5 - mid);
+        px[y * W + x] = d <= yLow ? cLow : d <= yMid ? cMid : cHigh;
+      }
+    } else {
+      const c = pack(dim(s.color));
+      for (let y = top; y < bottom; y++) px[y * W + x] = c;
+    }
+  }
+}

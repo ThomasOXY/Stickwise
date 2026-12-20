@@ -92,7 +92,24 @@ CREATE TRIGGER items_delete_stamp AFTER DELETE ON playlist_items BEGIN {items_ol
         playlist = stamp("playlists", "modified", "NEW.id"),
         items_new = stamp("playlists", "modified", "NEW.playlist_id"),
         items_old = stamp("playlists", "modified", "OLD.playlist_id"),
-    )]
+    ),
+    // Mixed In Key energy from the file's tags; derived from the file, so no sync stamp.
+    "
+ALTER TABLE tracks ADD COLUMN energy_tag INTEGER NOT NULL DEFAULT 0;
+-- 0 = the tags were not read for energy yet, 1 = read (energy_tag may still be 0).
+ALTER TABLE tracks ADD COLUMN energy_scanned INTEGER NOT NULL DEFAULT 0;
+"
+    .to_string(),
+    // Set Mix: transitions of a set, keyed by the track pair so a hand-edited
+    // one comes back when its pair does.
+    "
+CREATE TABLE set_mix (set_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,
+  updated TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE set_transitions (set_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+  from_track INTEGER NOT NULL, to_track INTEGER NOT NULL, body TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (set_id, from_track, to_track));
+"
+    .to_string()]
 }
 
 /// Bring an opened library up to the current schema.
@@ -445,6 +462,19 @@ mod tests {
         assert_eq!(uid.len(), 32);
         assert_eq!(lib.library_uid().unwrap(), uid);
         assert_eq!(lib.manifest().unwrap().playlists.len(), 1);
+    }
+
+    #[test]
+    fn energy_tags_are_scanned_once() {
+        let mut lib = library();
+        assert_eq!(lib.tracks_missing_energy_scan().unwrap().len(), 3);
+        lib.set_energy_tag(2, 7).unwrap();
+        lib.set_energy_tag(3, 0).unwrap();
+        let left = lib.tracks_missing_energy_scan().unwrap();
+        assert_eq!(left, vec![(1, "/m/1.mp3".to_string())]);
+        assert_eq!(lib.track(2).unwrap().unwrap().energy_tag, 7);
+        // Not a DJ edit: no sync stamp.
+        assert_eq!(stamps(&mut lib, 2).0, 0);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/i18n", "crates/pioneer-formats", "crates/usb-tools", "crates/analysis", "crates/analyzer", "crates/library", "crates/engine-library", "crates/peerlink", "crates/libsync", "cli", "app/src-tauri"]
+members = ["crates/i18n", "crates/pioneer-formats", "crates/usb-tools", "crates/analysis", "crates/analyzer", "crates/library", "crates/engine-library", "crates/peerlink", "crates/libsync", "crates/mix-engine", "cli", "app/src-tauri"]
 
 [workspace.package]
 edition = "2024"
@@ -16,6 +16,7 @@ library = { path = "crates/library" }
 engine-library = { path = "crates/engine-library" }
 peerlink = { path = "crates/peerlink" }
 libsync = { path = "crates/libsync" }
+mix-engine = { path = "crates/mix-engine" }
 thiserror = "2"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }

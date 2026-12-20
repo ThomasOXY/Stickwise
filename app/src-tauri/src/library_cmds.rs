@@ -264,7 +264,7 @@ fn edited_grid(app: &AppHandle, id: i64) -> Option<analysis::grid::Grid> {
 }
 
 /// Beats of an edited grid over the whole track.
-fn edited_beats(app: &AppHandle, t: &library::Track) -> Option<Vec<(u32, u16)>> {
+pub(crate) fn edited_beats(app: &AppHandle, t: &library::Track) -> Option<Vec<(u32, u16)>> {
     let g = edited_grid(app, t.id)?;
     Some(g.beats(track_ms(t)))
 }
@@ -1218,7 +1218,7 @@ pub struct SetPlanDto {
 }
 
 /// What the planner needs about one library track.
-fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_planner::PlanTrack {
+pub(crate) fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_planner::PlanTrack {
     use analysis::smart_cue::{Kind, bands_from_color, bands_from_three_band};
     use pioneer_formats::anlz::tag;
     let duration_ms = (t.duration * 1000.0) as u32;
@@ -1269,7 +1269,12 @@ fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_planner::Pla
         id: t.id,
         bpm: t.bpm,
         camelot: analysis::set_planner::camelot(&t.key),
-        energy,
+        // Tags read from the file, else what the library's comment says
+        // (rekordbox imports whose file is not reachable yet).
+        energy: analysis::set_planner::pick_energy(
+            if t.energy_tag > 0 { t.energy_tag } else { library::mik::energy_from_tags(&t.comment, "", &t.label, "") },
+            energy,
+        ),
         duration: t.duration,
         mix_out_ms: mix_out
             .max(mix_in + 30_000)
@@ -1438,8 +1443,15 @@ pub async fn apply_set_plan(
 ) -> CmdResult<()> {
     blocking(move || {
         let mut ids = order.clone();
-        ids.extend(left_out);
-        lib(&app, |l| l.set_playlist_tracks(set_id, &ids))?;
+        ids.extend(left_out.iter().copied());
+        lib(&app, |l| {
+            l.set_playlist_tracks(set_id, &ids)?;
+            // The mix plays the planned order only (spec 6.1).
+            l.set_meta(
+                &crate::mix_cmds::left_out_key(set_id),
+                &serde_json::to_string(&left_out).unwrap_or_default(),
+            )
+        })?;
         for (id, mut add) in marks {
             add.sort_by_key(|m| m.0);
             add.dedup_by_key(|m| m.0 / 50);

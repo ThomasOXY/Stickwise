@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { DeckCurves, MixTrack, MixTransitionDoc } from "./mixMath";
 
 export interface StickInfo {
   path: string;
@@ -499,4 +500,57 @@ export const api = {
   aiAnalyze: (path: string, trackIds: number[]) => invoke<number>("ai_analyze", { path, trackIds }),
   smartCueApply: (path: string, trackIds: number[], replace: boolean) =>
     invoke<SmartCueBatch>("smart_cue_apply", { path, trackIds, replace }),
+};
+
+// ---- Set Mix (crates/mix-engine via app/src-tauri/src/mix_cmds.rs) ----
+
+export type { MixTrack, MixTransitionDoc } from "./mixMath";
+
+export interface MixSegment {
+  track: number;
+  setStart: number;
+  setEnd: number;
+  /** Track position (seconds) at `setStart`. */
+  trackStart: number;
+  /** Playback speed over the segment (> 1 faster). */
+  ratio: number;
+}
+
+export interface MixTimeline {
+  segments: MixSegment[];
+  /** Set seconds [start, end] of each transition. */
+  transitions: [number, number][];
+  total: number;
+  /** The set tempo while each track plays. */
+  setBpm: number[];
+}
+
+export type MixIssue =
+  | { kind: "overlap"; transition: number; clippedToBeat: number }
+  | { kind: "stretchHigh"; transition: number; percent: number }
+  | { kind: "noGrid"; track: number }
+  | { kind: "pastEnd"; transition: number; clippedToBeat: number };
+
+export interface MixLoad {
+  doc: { tracks: MixTrack[]; transitions: MixTransitionDoc[] };
+  timeline: MixTimeline;
+  issues: MixIssue[];
+  missing: string[];
+}
+
+export const mix = {
+  load: (setId: number, opts: { level?: string; curve?: string; regenerate?: boolean } = {}) =>
+    invoke<MixLoad>("mix_load", { setId, ...opts }),
+  play: (setId: number, fromSecs: number) => invoke<void>("mix_play", { setId, fromSecs }),
+  pause: () => invoke<void>("mix_pause"),
+  seek: (secs: number) => invoke<void>("mix_seek", { secs }),
+  stop: () => invoke<void>("mix_stop"),
+  saveTransition: (setId: number, index: number, fromId: number, toId: number, transition: MixTransitionDoc) =>
+    invoke<MixLoad>("mix_save_transition", { setId, index, fromId, toId, transition }),
+  curvesFor: (technique: string, bars: number, keyBeat: number | null) =>
+    invoke<[DeckCurves, DeckCurves]>("mix_curves_for", { technique, bars, keyBeat }),
+  loop: (start: number | null, end: number | null) => invoke<void>("mix_loop", { start, end }),
+  /** Starts the export job; returns its id (progress comes as `job` events). */
+  export: (setId: number, path: string, format: "wav" | "m4a", range: [number, number] | null) =>
+    invoke<number>("mix_export", { setId, path, format, range }),
 };
