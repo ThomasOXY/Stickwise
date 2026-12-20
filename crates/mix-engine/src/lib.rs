@@ -10,6 +10,7 @@ pub mod deck;
 pub mod decode;
 pub mod doc;
 pub mod dsp;
+pub mod loudness;
 pub mod technique;
 pub mod timeline;
 
