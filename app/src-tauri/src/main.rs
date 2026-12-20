@@ -15,6 +15,10 @@ mod prefs;
 mod sidecar;
 
 fn main() {
+    // Started by the assistant's agent as its MCP server: relay to the app.
+    if std::env::args().nth(1).as_deref() == Some(assistant::mcp::BRIDGE_ARG) {
+        assistant::mcp::run_bridge();
+    }
     // rten keeps to the performance cores by default: use the others too,
     // leaving one so playback and the window stay smooth. Nothing runs yet
     // that could read the environment at the same time.
