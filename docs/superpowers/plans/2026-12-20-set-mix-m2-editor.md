@@ -17,7 +17,7 @@
 - Any change the DJ makes in the editor saves the transition with `edited = true`; the planner never overwrites it (spec 6.1). "Reset to technique" regenerates the curves only; the transition stays `edited`.
 - Snap: curve points to a beat (Shift = ¼ beat); transition start to a bar (Shift = 16-bar phrase) (spec 6.7).
 - Point editing: drag; double-click empty space adds; double-click a point cycles shape `linear → hold → smooth`; Alt-click removes (spec 6.7).
-- Lengths offered: cut (4 beats = 1 bar echo/cut) / 8 / 16 / 32 / 64 bars.
+- Lengths offered: 8 / 16 / 32 / 64 bars (a hard cut is the Echo out technique, not a length; the prototype's "cut" button is dropped).
 - EQ lanes show −26 … +6 dB, anything at or below −26 dB displayed and stored as kill (`KILL_DB = -60.0` in the engine).
 - Keys while the editor is open: Space play/pause, L loop, ⌘Z undo, ⇧⌘Z redo; ignored while typing in an input.
 - Save continuously (no Save button); every DJ-visible text through i18n cs/en/de, Czech is the reference.
@@ -204,7 +204,7 @@ Behaviour: two canvases (A above B, 62 px each) painted with `waveform.paint(can
 - Create: `app/src/lib/MixEditor.svelte`, `app/src/lib/MixInspector.svelte`
 - Modify: `app/src/lib/SetPlanner.svelte` (segmented **Plan | Mix** at the top; Mix = full-width editor, settings aside hidden; choice kept in `prefs.value.planner.view: "plan" | "mix"`), `app/src/lib/prefs.svelte.ts` (default `"plan"`), `app/src/App.svelte` (global Space leaves the planner alone: `if (e.code === "Space" && app.view !== "planner")`), `app/src/locales/planner.json` (cs/en/de, keys under `planner.editor.*`)
 
-Layout = prototype variant A: strip + zoom on top; left the header (`Transition N / M · A title (key) → B title (key)`, "edited" badge), `TransitionWaves`, lane switcher, two `CurveLane`s (A, B), `LaneMinis`; right `MixInspector`: technique (5 options), length (cut/8/16/32/64), tempo line (`B {b} → {a} BPM ({pct} %) · key lock` or the over-8-BPM warning), start (A bar, B bar, drag hint), "Now" table (six lanes × A/B from `valueAt` at `beat`), transport (Play transition / Pause, Loop, Reset to technique, Undo), "On the stick" (Mix out → B at A bar, Bass swap at the bar where B's low first rises above kill, Mix in at B bar, pitch %). Issues from the last load/save shown under the header with track names. Keys per Global Constraints, attached while the Mix view is mounted.
+Layout = prototype variant A: strip + zoom on top; left the header (`Transition N / M · A title (key) → B title (key)`, "edited" badge), `TransitionWaves`, lane switcher, two `CurveLane`s (A, B), `LaneMinis`; right `MixInspector`: technique (5 options), length (8/16/32/64), tempo line (`B {b} → {a} BPM ({pct} %) · key lock` or the over-8-BPM warning), start (A bar, B bar, drag hint), "Now" table (six lanes × A/B from `valueAt` at `beat`), transport (Play transition / Pause, Loop, Reset to technique, Undo), "On the stick" (Mix out → B at A bar, Bass swap at the bar where B's low first rises above kill, Mix in at B bar, pitch %). Issues from the last load/save shown under the header with track names. Keys per Global Constraints, attached while the Mix view is mounted.
 
 - [ ] **Step 1:** Add i18n keys; `npm run check` → PASS (typed keys).
 - [ ] **Step 2:** Implement; `npm run check`, `npm test`, `npm run build` → PASS.
