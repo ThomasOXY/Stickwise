@@ -216,7 +216,11 @@
       "dragTrack": "Táhni do stran: začátek přechodu do této skladby (po taktech, Shift = fráze)",
       "focus": "Ukázat tento přechod",
       "transition": "Přechod",
-      "fit": "Celý set"
+      "fit": "Celý set",
+      "automation": "Automatizace",
+      "zoomToEdit": "Přiblížit vybraný přechod a ladit ho",
+      "height": "Výška stop",
+      "waveStyle": "Styl waveformy"
     }
   },
   "en": {
@@ -425,7 +429,11 @@
       "dragTrack": "Drag sideways: where this track comes in (bars, Shift = phrase)",
       "focus": "Show this transition",
       "transition": "Transition",
-      "fit": "Whole set"
+      "fit": "Whole set",
+      "automation": "Automation",
+      "zoomToEdit": "Zoom to the selected transition to edit it",
+      "height": "Track height",
+      "waveStyle": "Waveform style"
     }
   },
   "de": {
@@ -634,7 +642,11 @@
       "dragTrack": "Seitlich ziehen: wo dieser Track einsetzt (Takte, Shift = Phrase)",
       "focus": "Diesen Übergang zeigen",
       "transition": "Übergang",
-      "fit": "Ganzes Set"
+      "fit": "Ganzes Set",
+      "automation": "Automation",
+      "zoomToEdit": "Zum gewählten Übergang zoomen und ihn bearbeiten",
+      "height": "Spurhöhe",
+      "waveStyle": "Wellenform-Stil"
     }
   }
 }

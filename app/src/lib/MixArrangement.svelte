@@ -1,10 +1,11 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import CurveLane from "./CurveLane.svelte";
-  import { time } from "./format";
-  import { t } from "./i18n.svelte";
+  import { keyColor, time } from "./format";
+  import { app } from "./state.svelte";
+  import { t, type Key } from "./i18n.svelte";
   import type { MixEditor } from "./mixEditor.svelte";
-  import { snapBar, valueAt, type MixPoint } from "./mixMath";
+  import { LANES, snapBar, valueAt, type MixPoint } from "./mixMath";
   import { clampView, follow, rowOf, toSecs, toX, trackTime, zoomAt, type View } from "./studioMath";
   import { DETAIL_RATE, paintRegion } from "./waveform";
 
@@ -13,20 +14,28 @@
     view = $bindable(),
     width = $bindable(0),
     maxPxPerSec,
+    onfocus,
   }: {
     ed: MixEditor;
     view: View;
     /** Width of the arrangement (px), for the toolbar's zoom. */
     width?: number;
     maxPxPerSec: number;
+    /** Zoom to the selected transition. */
+    onfocus: () => void;
   } = $props();
 
-  const RULER = 24;
-  const GAP = 6;
-  const CHIP = 18;
-  let height = $state(300);
-  const ROW = $derived(Math.max(90, Math.floor((height - RULER - GAP) / 2)));
+  const RULER = 30;
+  const GAP = 4;
+  const CHIP = 16;
+  const SPLIT = 32; // between the tracks and the automation lanes (with the knob picker)
+  let height = $state(400);
+  const ROW = $derived(ed.rowHeight);
   const rowY = (r: number) => RULER + r * (ROW + GAP);
+  /** The automation lanes (A, B) fill what the tracks leave. */
+  const lanesTop = $derived(RULER + 2 * ROW + GAP + SPLIT);
+  const laneH = $derived(Math.max(64, Math.floor((height - lanesTop - GAP - 6) / 2)));
+  const laneY = (i: number) => lanesTop + i * (laneH + GAP);
 
   const data = $derived(ed.data);
   const tl = $derived(data?.timeline);
@@ -68,8 +77,7 @@
     px.fill(0);
     const tr = ed.transition;
     for (const s of visible) {
-      const track = data.doc.tracks[s.track];
-      const w = track ? ed.details[track.id] : null;
+      const w = ed.wave(data.doc.tracks[s.track]?.id);
       if (!w) continue;
       const off = offset(s.track);
       const left = toX(view, s.setStart) + off;
@@ -78,8 +86,8 @@
       const xb = Math.min(W, Math.round(right * dpr));
       if (xb <= xa) continue;
       const secsAt = (x: number) => toSecs(view, x / dpr - off);
-      const y0 = Math.round((rowY(rowOf(s.track)) + CHIP) * dpr);
-      const h = Math.round((ROW - CHIP - 2) * dpr);
+      const y0 = Math.round((rowY(rowOf(s.track)) + CHIP + 1) * dpr);
+      const h = Math.round((ROW - CHIP - 3) * dpr);
       // Inside the selected transition the deck's volume curve darkens it.
       const curve = tr && s.track === ed.sel ? tr.a.volume : tr && s.track === ed.sel + 1 ? tr.b.volume : null;
       const shade = curve ? (x: number) => 0.25 + 0.75 * valueAt(curve, beatAt(secsAt(x)), 1) : undefined;
@@ -89,11 +97,26 @@
   }
 
   $effect(() => {
-    void [view.start, view.pxPerSec, width, height, data, ed.details, ed.transition, ed.sel, shift];
+    void [view.start, view.pxPerSec, width, height, data, ed.details, ed.waveStyle, ROW, ed.transition, ed.sel, shift];
     draw();
   });
 
   // ---- ruler ----
+  /** Bar lines on the set's grid around the selected transition, when there is room. */
+  const bars = $derived.by(() => {
+    const s = span;
+    const barPx = 4 * ed.beatSecs * view.pxPerSec;
+    if (!s || barPx < 8) return [] as { x: number; phrase: boolean }[];
+    const every = barPx < 16 ? 4 : 1;
+    const out: { x: number; phrase: boolean }[] = [];
+    const first = Math.ceil((view.start - s[0]) / (4 * ed.beatSecs) / every) * every;
+    for (let k = first; ; k += every) {
+      const x = toX(view, s[0] + k * 4 * ed.beatSecs);
+      if (x > width || out.length > 600) break;
+      out.push({ x, phrase: ((k % 16) + 16) % 16 === 0 });
+    }
+    return out;
+  });
   const ticks = $derived.by(() => {
     const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
     const step = steps.find((s) => s * view.pxPerSec >= 70) ?? 600;
@@ -172,7 +195,7 @@
       const x = ev.clientX - r.left;
       const y = ev.clientY - r.top;
       const secs = Math.max(0, Math.min(total, toSecs(view, x)));
-      if (y >= RULER && !insideCurves(ev)) {
+      if (y >= RULER && y < lanesTop && !insideCurves(ev)) {
         const k = transitionAt(secs, y);
         if (k != null) ed.select(k);
       }
@@ -256,45 +279,74 @@
     if (!span || !ed.transition) return null;
     const left = toX(view, span[0] + win.x0 * ed.beatSecs);
     const w = (win.x1 - win.x0) * ed.beatSecs * view.pxPerSec;
-    return w > 60 ? { left, w } : null;
+    return w > 80 ? { left, w } : null;
   });
 </script>
 
 <div class="arr" bind:this={root} bind:clientWidth={width} bind:clientHeight={height} onpointerdown={down} ondblclick={dbl} role="application" aria-label={t("planner.studio.arrangement")}>
+  <!-- deck rows and automation lanes backgrounds -->
+  {#each [0, 1] as r (r)}
+    <div class="rowbg" style:top="{rowY(r)}px" style:height="{ROW}px"></div>
+    <div class="lanebg" style:top="{laneY(r)}px" style:height="{laneH}px"></div>
+  {/each}
   <canvas bind:this={canvas}></canvas>
 
   <div class="ruler" style:height="{RULER}px">
+    {#each bars as g, i (i)}
+      <span class="bar" class:phrase={g.phrase} style:left="{g.x}px"></span>
+    {/each}
     {#each ticks as s (s)}
-      <span class="tick" style:left="{toX(view, s)}px"><i></i>{time(s)}</span>
+      <span class="tick" style:left="{toX(view, s)}px">{time(s)}</span>
     {/each}
   </div>
 
   {#if tl && data}
+    {#each bars as g, i (i)}
+      {#if g.phrase}<span class="phraseline" style:left="{g.x}px" style:top="{RULER}px" style:height="{2 * ROW + GAP}px"></span>{/if}
+    {/each}
+
     {#each tl.transitions as [s, e], i (i)}
       {@const x = toX(view, s) + offset(i + 1)}
-      {#if x < width && toX(view, e) + offset(i) > 0}
+      {@const w = Math.max(2, (e - s) * view.pxPerSec + offset(i) - offset(i + 1))}
+      {#if x < width && x + w > 0}
         <span
           class="overlap"
           class:sel={i === ed.sel}
           class:edited={data.doc.transitions[i]?.edited}
           class:warn={data.doc.transitions[i]?.tempoMode === "native"}
           style:left="{x}px"
-          style:width="{Math.max(2, (e - s) * view.pxPerSec + offset(i) - offset(i + 1))}px"
+          style:width="{w}px"
           style:top="{RULER}px"
           style:height="{2 * ROW + GAP}px"
         ></span>
+        {#if w > 46}
+          <button
+            class="tlabel"
+            class:sel={i === ed.sel}
+            style:left="{x + 2}px"
+            style:max-width="{w - 4}px"
+            onpointerdown={(ev) => ev.stopPropagation()}
+            onclick={() => {
+              ed.select(i);
+              onfocus();
+            }}
+          >
+            {t(`planner.editor.techniques.${data.doc.transitions[i]?.technique ?? "long-blend"}` as Key)}{data.doc.transitions[i]?.edited ? " ●" : ""}
+          </button>
+        {/if}
       {/if}
     {/each}
 
     {#each visible as s (s.track)}
       {@const left = toX(view, s.setStart) + offset(s.track)}
       {@const w = (s.setEnd - s.setStart) * view.pxPerSec}
+      {@const track = data.doc.tracks[s.track]}
+      {@const key = app.trackById.get(track?.id ?? -1)?.key ?? ""}
       <div
         class="block"
-        class:sel={s.track === ed.sel || s.track === ed.sel + 1}
         class:a={s.track === ed.sel}
         class:b={s.track === ed.sel + 1}
-        class:nowave={!ed.details[data.doc.tracks[s.track]?.id]}
+        class:nowave={!ed.wave(track?.id)}
         style:left="{left}px"
         style:width="{w}px"
         style:top="{rowY(rowOf(s.track))}px"
@@ -304,24 +356,34 @@
           class="chip"
           class:fixed={s.track === 0}
           style:height="{CHIP}px"
-          title={s.track === 0 ? data.doc.tracks[s.track]?.title : t("planner.studio.dragTrack")}
+          style:left="{Math.max(0, -left)}px"
+          title={s.track === 0 ? track?.title : t("planner.studio.dragTrack")}
           onpointerdown={(e) => dragTrack(e, s.track)}
         >
-          <b>{s.track + 1}</b> {data.doc.tracks[s.track]?.title}
+          <b>{s.track + 1}</b>
+          <span class="title">{track?.title}</span>
+          {#if key}<i class="kdot" style:background={keyColor(key)}></i><span class="meta">{key}</span>{/if}
+          {#if track?.bpm}<span class="meta">{track.bpm.toFixed(1)}</span>{/if}
         </button>
       </div>
     {/each}
 
+    <span class="rowtag a" style:top="{rowY(0) + CHIP + 2}px">A</span>
+    <span class="rowtag b" style:top="{rowY(1) + CHIP + 2}px">B</span>
+
+    <!-- automation: the selected transition's curves, aligned with the tracks -->
+    <div class="split" style:top="{RULER + 2 * ROW + GAP + 4}px">
+      <span>{t("planner.studio.automation")}</span>
+      <div class="seg small lanes" onpointerdown={(e) => e.stopPropagation()} role="radiogroup" tabindex="-1" aria-label={t("planner.studio.automation")}>
+        {#each LANES as l (l.id)}
+          <button role="radio" aria-checked={ed.lane === l.id} class:on={ed.lane === l.id} onclick={() => (ed.lane = l.id)}><i class="dot l-{l.id}"></i>{t(`planner.editor.lanes.${l.id}`)}</button>
+        {/each}
+      </div>
+      <span class="hint">{t("planner.editor.pointsHint")}</span>
+    </div>
     {#if curveBox && ed.transition}
-      {#each ["a", "b"] as const as deck (deck)}
-        {@const track = deck === "a" ? ed.sel : ed.sel + 1}
-        <div
-          class="curves"
-          style:left="{curveBox.left + offset(track)}px"
-          style:width="{curveBox.w}px"
-          style:top="{rowY(rowOf(track)) + CHIP}px"
-          style:height="{ROW - CHIP - 2}px"
-        >
+      {#each ["a", "b"] as const as deck, i (deck)}
+        <div class="curves" style:left="{curveBox.left + offset(deck === "a" ? ed.sel : ed.sel + 1)}px" style:width="{curveBox.w}px" style:top="{laneY(i)}px" style:height="{laneH}px">
           <CurveLane
             t={ed.transition}
             {deck}
@@ -329,17 +391,22 @@
             x0={win.x0}
             x1={win.x1}
             beat={ed.beat}
-            height={ROW - CHIP - 2}
-            overlay
+            height={laneH}
             onchange={(p, done) => curveChange(deck, p, done)}
           />
         </div>
       {/each}
+    {:else}
+      <div class="lanehint" style:top="{lanesTop}px" style:height="{2 * laneH + GAP}px">
+        <button class="btn" onpointerdown={(e) => e.stopPropagation()} onclick={onfocus}>{t("planner.studio.zoomToEdit")}</button>
+      </div>
     {/if}
+    <span class="lanetag a" style:top="{laneY(0) + 4}px">A</span>
+    <span class="lanetag b" style:top="{laneY(1) + 4}px">B</span>
 
     {@const head = toX(view, ed.position)}
     {#if head >= 0 && head <= width}
-      <span class="head" style:left="{head}px"></span>
+      <span class="head" style:left="{head}px"><i></i></span>
     {/if}
   {/if}
 </div>
@@ -350,13 +417,25 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
-    background: var(--surface-1);
-    border-radius: 10px;
+    background: linear-gradient(180deg, #101115, #0c0d10);
+    border-radius: 12px;
+    box-shadow: inset 0 0 0 1px var(--hairline);
     cursor: grab;
     touch-action: none;
   }
   .arr:active {
     cursor: grabbing;
+  }
+  .rowbg,
+  .lanebg {
+    position: absolute;
+    left: 0;
+    right: 0;
+    background: rgb(255 255 255 / 0.018);
+    pointer-events: none;
+  }
+  .lanebg {
+    background: rgb(255 255 255 / 0.028);
   }
   canvas {
     position: absolute;
@@ -370,66 +449,90 @@
     left: 0;
     right: 0;
     top: 0;
+    background: rgb(0 0 0 / 0.25);
     border-bottom: 1px solid var(--border);
     cursor: pointer;
   }
+  .bar {
+    position: absolute;
+    bottom: 0;
+    width: 1px;
+    height: 5px;
+    background: rgb(255 255 255 / 0.18);
+  }
+  .bar.phrase {
+    height: 10px;
+    background: rgb(255 255 255 / 0.45);
+  }
   .tick {
     position: absolute;
-    top: 4px;
+    top: 3px;
     font: 600 11px var(--font-readout);
     color: var(--text-3);
     padding-left: 4px;
     white-space: nowrap;
+    border-left: 1px solid var(--border);
+    line-height: 13px;
   }
-  .tick i {
+  .phraseline {
     position: absolute;
-    left: 0;
-    top: -4px;
     width: 1px;
-    height: 24px;
-    background: var(--border);
+    background: rgb(255 255 255 / 0.05);
+    pointer-events: none;
   }
   .overlap {
     position: absolute;
-    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
     pointer-events: none;
   }
   .overlap.warn {
-    background: color-mix(in srgb, var(--warning) 10%, transparent);
+    background: color-mix(in srgb, var(--warning) 9%, transparent);
   }
   .overlap.sel {
     background: color-mix(in srgb, var(--accent) 12%, transparent);
-    box-shadow: inset 1px 0 0 var(--accent), inset -1px 0 0 var(--accent);
+    box-shadow: inset 2px 0 0 var(--accent), inset -2px 0 0 var(--accent);
   }
-  .overlap.edited::after {
-    content: "";
+  .tlabel {
     position: absolute;
-    top: 4px;
-    right: 4px;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
+    top: 14px;
+    height: 15px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 4px;
+    background: var(--surface-3);
+    color: var(--text-2);
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  .tlabel.sel {
     background: var(--accent);
+    color: var(--on-accent);
   }
   .block {
     position: absolute;
     border-radius: 6px;
-    box-shadow: inset 0 0 0 1px var(--border);
+    background: rgb(255 255 255 / 0.025);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
     pointer-events: none;
+    overflow: hidden;
   }
   .block.nowave {
-    background: color-mix(in srgb, var(--text-2) 10%, transparent);
+    background: repeating-linear-gradient(135deg, rgb(255 255 255 / 0.04) 0 6px, transparent 6px 12px);
   }
   .block.a {
-    box-shadow: inset 0 0 0 1px var(--accent);
+    box-shadow: inset 0 0 0 1.5px var(--accent);
   }
   .block.b {
-    box-shadow: inset 0 0 0 1px var(--hc-f);
+    box-shadow: inset 0 0 0 1.5px var(--hc-f);
   }
   .chip {
     pointer-events: auto;
-    position: sticky;
-    left: 0;
+    position: absolute;
+    top: 0;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -437,12 +540,11 @@
     padding: 0 8px;
     border: 0;
     border-radius: 6px 6px 0 0;
-    background: color-mix(in srgb, var(--surface-3) 85%, transparent);
+    background: rgb(0 0 0 / 0.35);
     color: var(--text-2);
     font-size: 11px;
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
     cursor: ew-resize;
   }
   .chip.fixed {
@@ -450,6 +552,22 @@
   }
   .chip b {
     color: var(--text);
+    font: 700 12px var(--font-readout);
+  }
+  .chip .title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text);
+  }
+  .chip .meta {
+    font: 600 11px var(--font-readout);
+    color: var(--text-3);
+  }
+  .kdot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex: none;
   }
   .block.a .chip b {
     color: var(--accent);
@@ -457,10 +575,86 @@
   .block.b .chip b {
     color: var(--hc-f);
   }
+  .rowtag,
+  .lanetag {
+    position: absolute;
+    left: 6px;
+    padding: 0 5px;
+    border-radius: 4px;
+    font: 700 10px var(--font-ui);
+    background: rgb(0 0 0 / 0.55);
+    pointer-events: none;
+  }
+  .rowtag.a,
+  .lanetag.a {
+    color: var(--accent);
+  }
+  .rowtag.b,
+  .lanetag.b {
+    color: var(--hc-f);
+  }
+  .split {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px;
+    font-size: 11px;
+    color: var(--text-3);
+    border-top: 1px solid var(--border);
+    padding-top: 4px;
+    pointer-events: none;
+  }
+  .split .lanes {
+    pointer-events: auto;
+  }
+  .split .lanes > button {
+    height: 20px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+  .split .lanes .dot {
+    margin-right: 5px;
+  }
+  .split > span:first-child {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-weight: 600;
+    font-size: 10px;
+  }
+  .split .hint {
+    margin-left: auto;
+    font-size: 10.5px;
+  }
+  .dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+  .l-volume { background: var(--text); }
+  .l-low { background: var(--hc-b); }
+  .l-mid { background: var(--hc-d); }
+  .l-high { background: var(--hc-g); }
+  .l-filter { background: var(--hc-h); }
+  .l-echo { background: var(--hc-e); }
   .curves {
     position: absolute;
     display: flex;
     cursor: crosshair;
+    border-radius: 8px;
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.06);
+  }
+  .lanehint {
+    position: absolute;
+    left: 0;
+    right: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
   .head {
     position: absolute;
@@ -470,6 +664,14 @@
     margin-left: -1px;
     background: var(--accent);
     pointer-events: none;
-    box-shadow: 0 0 6px rgb(242 163 58 / 0.6);
+    box-shadow: 0 0 8px rgb(242 163 58 / 0.55);
+  }
+  .head i {
+    position: absolute;
+    top: 0;
+    left: -5px;
+    border-left: 6px solid transparent;
+    border-right: 6px solid transparent;
+    border-top: 8px solid var(--accent);
   }
 </style>

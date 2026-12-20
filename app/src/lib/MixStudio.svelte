@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowLeft, ChevronLeft, ChevronRight, Info, Maximize2, Minus, Pause, Play, Plus, Redo2, Repeat, RotateCcw, TriangleAlert, Undo2, X } from "@lucide/svelte";
+  import { ArrowLeft, ChevronLeft, ChevronRight, Info, Maximize2, Minus, Pause, Play, Plus, Redo2, Repeat, RotateCcw, Rows3, TriangleAlert, Undo2, X } from "@lucide/svelte";
   import { keyColor } from "./format";
   import { t } from "./i18n.svelte";
   import MixArrangement from "./MixArrangement.svelte";
@@ -8,6 +8,9 @@
   import MixStrip from "./MixStrip.svelte";
   import { app } from "./state.svelte";
   import { clampView, fit, toSecs, zoomAt, type View } from "./studioMath";
+  import { STYLE_LABELS, type Style } from "./waveform";
+
+  const STYLES: Style[] = ["three-band", "color", "mono"];
 
   let {
     ed,
@@ -108,6 +111,9 @@
       e.preventDefault();
       if (e.shiftKey) ed.redo();
       else ed.undo();
+    } else if (e.altKey && (e.code === "Equal" || e.code === "Minus")) {
+      e.preventDefault();
+      ed.setRowHeight(ed.rowHeight + (e.code === "Equal" ? 8 : -8));
     } else if ((k === "+" || k === "=") && !e.metaKey) {
       zoom(1.5);
     } else if (k === "-" && !e.metaKey) {
@@ -163,11 +169,6 @@
         </span>
       {/if}
 
-      <div class="seg small lanes" title={t("planner.editor.pointsHint")}>
-        {#each LANES as l (l.id)}
-          <button class:on={ed.lane === l.id} onclick={() => (ed.lane = l.id)}><i class="dot l-{l.id}"></i>{t(`planner.editor.lanes.${l.id}`)}</button>
-        {/each}
-      </div>
 
       <div class="transport">
         <button class="btn primary icon" onclick={() => ed.toggle()} title="Space" aria-label={ed.playing ? t("planner.editor.pause") : t("planner.mix.play")}>
@@ -185,6 +186,15 @@
         <button class="btn icon ghost" onclick={() => (view = fit(width, total))} title="0" aria-label={t("planner.studio.fit")}><Maximize2 size={13} /></button>
         <button class="btn icon ghost" onclick={() => zoom(1.5)} title="+" aria-label="+"><Plus size={14} /></button>
       </div>
+      <div class="seg small" role="radiogroup" aria-label={t("planner.studio.waveStyle")} title={t("planner.studio.waveStyle")}>
+        {#each STYLES as st}
+          <button role="radio" aria-checked={ed.waveStyle === st} class:on={ed.waveStyle === st} onclick={() => ed.setWaveStyle(st)}>{STYLE_LABELS[st]}</button>
+        {/each}
+      </div>
+      <label class="height" title={t("planner.studio.height")}>
+        <Rows3 size={14} />
+        <input type="range" min="40" max="160" step="4" value={ed.rowHeight} oninput={(e) => ed.setRowHeight(Number((e.target as HTMLInputElement).value))} aria-label={t("planner.studio.height")} />
+      </label>
       <span class="info" title={stickText}><Info size={14} /></span>
       <button class="btn icon ghost" onclick={onclose} aria-label={t("planner.close")} title={t("planner.close")}><X size={15} /></button>
     </header>
@@ -216,7 +226,7 @@
       </span>
     </div>
 
-    <MixArrangement {ed} bind:view bind:width maxPxPerSec={maxPx} />
+    <MixArrangement {ed} bind:view bind:width maxPxPerSec={maxPx} onfocus={focus} />
   </div>
 {/if}
 
@@ -297,9 +307,6 @@
     padding: 0 8px;
     font-size: 11.5px;
   }
-  .lanes .dot {
-    margin-right: 5px;
-  }
   .tempo {
     font-size: 14px;
     color: var(--text-2);
@@ -317,6 +324,16 @@
   .btn.on {
     background: var(--accent-soft);
     color: var(--accent);
+  }
+  .height {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-3);
+  }
+  .height input {
+    width: 80px;
+    accent-color: var(--accent);
   }
   .info {
     display: flex;

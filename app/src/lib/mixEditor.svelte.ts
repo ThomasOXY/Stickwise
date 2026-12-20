@@ -4,6 +4,7 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { libApi, mix, type MixLoad, type Waveform } from "./api";
+import type { Style } from "./waveform";
 import { t } from "./i18n.svelte";
 import { History, lengthBeats, type Lane, type MixTransitionDoc } from "./mixMath";
 import { app } from "./state.svelte";
@@ -23,8 +24,12 @@ export class MixEditor {
   position = $state(0);
   playing = $state(false);
   looping = $state(false);
-  /** Scrolling waveform per track id (null = none available). */
-  details = $state<Record<number, Waveform | null>>({});
+  /** Scrolling waveforms per track id, one per style (null = none available). */
+  details = $state<Record<number, Waveform[] | null>>({});
+  /** Waveform style, shared with the deck. */
+  waveStyle = $state<Style>((localStorage.getItem("wave-style") as Style) || "three-band");
+  /** Height of a deck row in the studio (px). */
+  rowHeight = $state(Number(localStorage.getItem("studio-row")) || 72);
   canUndo = $state(false);
   canRedo = $state(false);
 
@@ -137,10 +142,27 @@ export class MixEditor {
     this.details[trackId] = null;
     try {
       const d = await libApi.trackDetail(trackId);
-      this.details[trackId] = d.details.find((w) => w.kind === "three-band") ?? d.details[0] ?? null;
+      this.details[trackId] = d.details.length ? d.details : null;
     } catch {
       this.details[trackId] = null;
     }
+  }
+
+  /** A track's waveform in the chosen style, else whichever it has. */
+  wave(trackId: number | undefined): Waveform | null {
+    if (trackId == null) return null;
+    const all = this.details[trackId];
+    return all?.find((w) => w.kind === this.waveStyle) ?? all?.[0] ?? null;
+  }
+
+  setWaveStyle(s: Style) {
+    this.waveStyle = s;
+    localStorage.setItem("wave-style", s);
+  }
+
+  setRowHeight(px: number) {
+    this.rowHeight = Math.max(40, Math.min(160, Math.round(px)));
+    localStorage.setItem("studio-row", String(this.rowHeight));
   }
 
   // ---- playback ----

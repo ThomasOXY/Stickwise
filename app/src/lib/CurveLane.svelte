@@ -114,6 +114,15 @@
   }
 
   const head = $derived(bx(beat));
+
+  /** Value guides: the lane's top, its neutral line and its bottom. */
+  const scale = $derived.by(() => {
+    const eq = lane === "low" || lane === "mid" || lane === "high";
+    if (eq) return [{ v: 6, label: "+6" }, { v: 0, label: "0 dB", neutral: true }, { v: -26, label: words.kill }];
+    if (lane === "filter") return [{ v: 1, label: "HP" }, { v: 0, label: words.off, neutral: true }, { v: -1, label: "LP" }];
+    return [{ v: 1, label: "100 %" }, { v: 0, label: "0 %" }];
+  });
+  const fill = $derived(`${path(points)} L${w.toFixed(1)},${height} L0,${height} Z`);
 </script>
 
 <div class="lane" class:overlay bind:clientWidth={w} style:height="{height}px">
@@ -124,13 +133,20 @@
         <line x1={g.x} x2={g.x} y1="0" y2={height} class:phrase={g.phrase} />
       {/each}
     {/if}
+    {#if !overlay}
+      {#each scale as g (g.label)}
+        <line class="guide" class:neutral={g.neutral} x1="0" x2={w} y1={by(g.v)} y2={by(g.v)} />
+        <text class="scale" x="6" y={Math.min(height - 3, Math.max(10, by(g.v) - 3))}>{g.label}</text>
+      {/each}
+      <path d={fill} class="fill {deck}" />
+    {/if}
     <path d={path(other)} class="other {deck === 'a' ? 'b' : 'a'}" />
     <path d={path(points)} class="own {deck}" />
     {#each points as p, i (i)}
       <circle
         cx={bx(p.beat)}
         cy={by(p.value)}
-        r="4.5"
+        r={overlay ? 4.5 : 5.5}
         class={deck}
         role="button"
         tabindex="-1"
@@ -182,7 +198,29 @@
     fill: none;
   }
   path.own {
-    stroke-width: 2;
+    stroke-width: 2.5;
+  }
+  path.fill {
+    stroke: none;
+    opacity: 0.14;
+  }
+  path.fill.a {
+    fill: var(--accent);
+  }
+  path.fill.b {
+    fill: var(--hc-f);
+  }
+  line.guide {
+    stroke: rgb(255 255 255 / 0.06);
+    stroke-dasharray: 2 4;
+  }
+  line.guide.neutral {
+    stroke: rgb(255 255 255 / 0.16);
+  }
+  text.scale {
+    fill: var(--text-3);
+    font: 600 9.5px var(--font-readout);
+    pointer-events: none;
   }
   path.other {
     stroke-width: 1.4;
@@ -196,10 +234,14 @@
   }
   circle {
     fill: var(--bg);
-    stroke-width: 2;
+    stroke-width: 2.5;
     cursor: grab;
+    transition: r 0.08s;
   }
   circle:hover {
-    r: 6;
+    r: 7.5;
+  }
+  circle:active {
+    cursor: grabbing;
   }
 </style>
