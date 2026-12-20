@@ -13,6 +13,7 @@ mod peer;
 mod player_cmds;
 mod prefs;
 mod sidecar;
+mod structure;
 
 fn main() {
     // Started by the assistant's agent as its MCP server: relay to the app.
@@ -36,6 +37,7 @@ fn main() {
         .manage(peer::AutoMirror::default())
         .manage(peer::FingerprintGaps::default())
         .manage(library_cmds::AnalyzeQueue::default())
+        .manage(structure::StructureQueue::default())
         .manage(sidecar::ToolsInstall::default())
         .menu(prefs::menu)
         .on_menu_event(|app, e| prefs::on_menu(app, e.id().as_ref()))
@@ -115,6 +117,8 @@ fn main() {
             mix_cmds::mix_curves_for,
             mix_cmds::mix_loop,
             mix_cmds::mix_export,
+            structure::structure_analyze,
+            structure::structure_pending,
             assistant::manager::assistant_status,
             assistant::manager::assistant_install,
             assistant::manager::assistant_send,

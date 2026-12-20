@@ -209,6 +209,11 @@
       "energyLabel": "Energie skladeb pro asistenta",
       "energyDone": "Energie skladeb je spočítaná.",
       "stopped": "Asistent skončil."
+    },
+    "structure": {
+      "label": "Struktura tracků",
+      "ai": "AI cue body: {name}",
+      "failed": "Nepovedlo se u {count}: {list}"
     }
   },
   "en": {
@@ -407,6 +412,11 @@
       "energyLabel": "Track energy for the assistant",
       "energyDone": "Track energy is computed.",
       "stopped": "The assistant stopped."
+    },
+    "structure": {
+      "label": "Track structure",
+      "ai": "AI cue points: {name}",
+      "failed": "Failed for {count}: {list}"
     }
   },
   "de": {
@@ -605,6 +615,11 @@
       "energyLabel": "Track-Energie für den Assistenten",
       "energyDone": "Die Track-Energie ist berechnet.",
       "stopped": "Der Assistent wurde beendet."
+    },
+    "structure": {
+      "label": "Track-Struktur",
+      "ai": "KI-Cue-Punkte: {name}",
+      "failed": "Fehlgeschlagen bei {count}: {list}"
     }
   }
 }

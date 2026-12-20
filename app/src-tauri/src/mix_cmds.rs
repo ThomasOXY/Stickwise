@@ -26,6 +26,14 @@ pub struct Playing {
 #[derive(Default)]
 pub struct MixState(pub Mutex<Option<Playing>>);
 
+/// Whether the Set Mix player is playing (background analysis waits).
+static PLAYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+use std::sync::atomic::Ordering as AtomicOrdering;
+
+pub fn is_playing() -> bool {
+    PLAYING.load(AtomicOrdering::Relaxed)
+}
+
 /// Sets whose loudness is being measured right now.
 static MEASURING: Mutex<Vec<i64>> = Mutex::new(Vec::new());
 
@@ -522,6 +530,7 @@ fn emitter(app: AppHandle) -> impl Fn(PlayerEvent) + Send + 'static {
             let _ = app.emit("mix:position", secs);
         }
         PlayerEvent::Ended => {
+            PLAYING.store(false, AtomicOrdering::Relaxed);
             let _ = app.emit("mix:ended", ());
         }
         PlayerEvent::Error(message) => {
@@ -547,6 +556,7 @@ pub async fn mix_play(app: AppHandle, set_id: i64, from_secs: f64) -> CmdResult<
         if let Some(p) = state.0.lock().map_err(crate::commands::err)?.as_ref() {
             p.player.seek(from_secs);
             p.player.play();
+            PLAYING.store(true, AtomicOrdering::Relaxed);
         }
         Ok(())
     })
@@ -558,6 +568,7 @@ pub async fn mix_pause(app: AppHandle) -> CmdResult<()> {
     if let Some(p) = app.state::<MixState>().0.lock().map_err(crate::commands::err)?.as_ref() {
         p.player.pause();
     }
+    PLAYING.store(false, AtomicOrdering::Relaxed);
     Ok(())
 }
 
@@ -572,6 +583,7 @@ pub async fn mix_seek(app: AppHandle, secs: f64) -> CmdResult<()> {
 #[tauri::command]
 pub async fn mix_stop(app: AppHandle) -> CmdResult<()> {
     let old = app.state::<MixState>().0.lock().map_err(crate::commands::err)?.take();
+    PLAYING.store(false, AtomicOrdering::Relaxed);
     blocking(move || {
         drop(old);
         Ok(())

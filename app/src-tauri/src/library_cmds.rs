@@ -14,7 +14,7 @@ use usb_tools::sync::{self, SyncPlaylist, SyncRequest, SyncTrack};
 
 use crate::commands::{
     CmdResult, blocking, build_detail, cue_dto, cue_point, display_color, err, plan_cues,
-    read_anlz, smart_dto, suggestions_for, timestamp,
+    read_anlz, smart_dto, timestamp,
 };
 use crate::dto;
 use crate::jobs::Jobs;
@@ -367,8 +367,7 @@ pub async fn library_cue_summary(
 pub async fn library_smart_cue(app: AppHandle, id: i64) -> CmdResult<Vec<dto::SmartCue>> {
     blocking(move || {
         let t = track(&app, id)?;
-        let s = suggestions_for(&app, Path::new(&t.anlz), t.bpm as f32, &ai_key(&t), edited_beats(&app, &t).as_deref())
-            .ok_or_else(|| i18n::t!("app.smartCue.noAnalysis"))?;
+        let s = crate::structure::library_suggestions(&app, &t).ok_or_else(|| i18n::t!("app.smartCue.noAnalysis"))?;
         Ok(smart_dto(&s))
     })
     .await
@@ -393,7 +392,7 @@ pub async fn library_smart_cue_apply(
                 r.skipped += 1;
                 continue;
             }
-            let Some(s) = suggestions_for(&app, Path::new(&t.anlz), t.bpm as f32, &ai_key(&t), edited_beats(&app, &t).as_deref())
+            let Some(s) = crate::structure::library_suggestions(&app, &t)
             else {
                 r.failed += 1;
                 continue;
@@ -1236,7 +1235,7 @@ pub(crate) fn plan_track_energy(app: &AppHandle, t: &library::Track) -> (analysi
     let (mut drops, mut breaks, mut builds) = (Vec::new(), Vec::new(), Vec::new());
     if !t.anlz.is_empty() {
         let dat = Path::new(&t.anlz);
-        if let Some(s) = suggestions_for(app, dat, t.bpm as f32, &ai_key(t), edited_beats(app, t).as_deref()) {
+        if let Some(s) = crate::structure::library_suggestions(app, t) {
             let at = |k: Kind| {
                 s.iter()
                     .filter(|x| x.kind == k)
