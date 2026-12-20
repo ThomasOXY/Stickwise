@@ -6,6 +6,7 @@
 //! edit or a tempo change.
 
 pub mod beats;
+pub mod decode;
 pub mod doc;
 pub mod technique;
 

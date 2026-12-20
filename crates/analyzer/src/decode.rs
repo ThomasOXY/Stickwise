@@ -100,7 +100,7 @@ pub fn decode(path: &Path) -> Result<Audio> {
 /// rekordbox counts it as silence, so its beat grids sit one frame later.
 /// Measured on rekordbox's own analyses: every LAME-tagged file was off by
 /// exactly one frame, files from other encoders were not.
-fn lame_info_frame(path: &Path) -> usize {
+pub fn lame_info_frame(path: &Path) -> usize {
     let is_mp3 = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("mp3"));
