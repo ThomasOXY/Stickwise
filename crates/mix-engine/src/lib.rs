@@ -6,6 +6,7 @@
 //! edit or a tempo change.
 
 pub mod beats;
+pub mod doc;
 
 /// What can go wrong opening, decoding or playing audio.
 #[derive(Debug, thiserror::Error)]
