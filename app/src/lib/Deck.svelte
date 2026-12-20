@@ -305,7 +305,7 @@
         {/if}
         {#if detail?.analysisMismatch && track}
           <span class="chip fault">{t("library.structure.mismatch")}
-            <button onclick={() => app.analyzeTracks([track.id], true)}>{t("library.structure.reanalyse")}</button>
+            <button onclick={() => app.analyzeOwn(track.id)}>{t("library.structure.reanalyse")}</button>
           </span>
         {/if}
       </div>

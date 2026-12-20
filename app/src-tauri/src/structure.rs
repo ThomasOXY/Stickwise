@@ -149,10 +149,8 @@ pub fn merge_ai(beats: &[(u32, u16)], columns: &[analysis::smart_cue::Bands], bp
 pub(crate) fn library_suggestions(app: &AppHandle, t: &library::Track) -> Option<Vec<Suggestion>> {
     let (beats, _) = track_beats(app, t);
     let ai_key = analysis::smart_cue::ai_cache_key("library", &t.path, std::fs::metadata(&t.path).map(|m| m.len()).unwrap_or(0));
-    if !beats.is_empty()
-        && let Some(f) = cached(&cache_dir(app), t, &beats)
-    {
-        let structure: Vec<Suggestion> = f.suggestions.iter().filter_map(SuggestionRecord::to_suggestion).collect();
+    let stored = (!beats.is_empty()).then(|| cached(&cache_dir(app), t, &beats)).flatten();
+    if let Some(structure) = stored.as_ref().and_then(claims) {
         let ai = app.state::<Sidecar>().cached(&ai_key);
         let columns = (!t.anlz.is_empty()).then(|| waveform_columns(Path::new(&t.anlz))).flatten();
         return Some(match (ai, columns) {
@@ -163,7 +161,7 @@ pub(crate) fn library_suggestions(app: &AppHandle, t: &library::Track) -> Option
             _ => structure,
         });
     }
-    if !beats.is_empty() && Path::new(&t.path).is_file() {
+    if stored.is_none() && !beats.is_empty() && Path::new(&t.path).is_file() {
         enqueue(app, &[t.id], false);
     }
     if t.anlz.is_empty() {
@@ -181,15 +179,77 @@ pub(crate) fn stored(app: &AppHandle, t: &library::Track) -> Option<StructureFil
 struct Job {
     id: u32,
     todo: VecDeque<i64>,
-    ids: HashSet<i64>,
+    /// Tracks in `todo` (one may also be `current` again: its grid changed).
+    queued: HashSet<i64>,
     ai: HashSet<i64>,
+    current: Option<i64>,
+    /// Tracks CUE-DETR is working on now.
+    ai_running: HashSet<i64>,
     done: usize,
     event: crate::dto::JobEvent,
+}
+
+impl Job {
+    fn new(id: u32, event: crate::dto::JobEvent) -> Job {
+        Job { id, todo: VecDeque::new(), queued: HashSet::new(), ai: HashSet::new(), current: None, ai_running: HashSet::new(), done: 0, event }
+    }
+
+    /// Queue a track unless it already waits; true if queued.
+    fn push(&mut self, id: i64, ai: bool) -> bool {
+        if ai {
+            self.ai.insert(id);
+        }
+        if !self.queued.insert(id) {
+            return false;
+        }
+        self.todo.push_back(id);
+        self.event.files_total += 1;
+        self.event.bytes_total += 1;
+        true
+    }
+
+    fn pop(&mut self) -> Option<(i64, bool)> {
+        let id = self.todo.pop_front()?;
+        self.queued.remove(&id);
+        self.current = Some(id);
+        Some((id, self.ai.contains(&id)))
+    }
+
+    fn finish_current(&mut self) {
+        self.current = None;
+        self.done += 1;
+        self.event.files_done = self.done;
+        self.event.bytes_done = self.done as u64;
+        self.event.fraction = Some(self.done as f64 / self.event.files_total.max(1) as f64);
+    }
+
+    /// Of `ids`, the tracks not analysed yet: waiting, being analysed, or with CUE-DETR.
+    fn pending(&self, ids: &[i64]) -> Vec<i64> {
+        ids.iter().copied().filter(|id| self.queued.contains(id) || self.current == Some(*id) || self.ai_running.contains(id)).collect()
+    }
+}
+
+/// What a stored analysis says: nothing when it found no more than Mix in
+/// (short tracks, grids without downbeats) — then the waveform analysis counts.
+pub fn claims(f: &StructureFile) -> Option<Vec<Suggestion>> {
+    let s: Vec<Suggestion> = f.suggestions.iter().filter_map(SuggestionRecord::to_suggestion).collect();
+    (s.len() > 1).then_some(s)
+}
+
+/// Run `f`, turning a panic (a decoder choking on a broken file) into an error.
+pub fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|p| {
+        let msg = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into());
+        Err(msg)
+    })
 }
 
 /// The one background queue of structure analyses.
 #[derive(Default)]
 pub struct StructureQueue(Mutex<Option<Job>>);
+
+/// Files CUE-DETR failed on in this session: not tried again until restart.
+static AI_FAILED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Queue tracks (with CUE-DETR too when `ai` and it is installed); returns the job id.
 pub(crate) fn enqueue(app: &AppHandle, ids: &[i64], ai: bool) -> u32 {
@@ -197,120 +257,126 @@ pub(crate) fn enqueue(app: &AppHandle, ids: &[i64], ai: bool) -> u32 {
     let mut q = queue.0.lock().unwrap();
     if let Some(job) = q.as_mut() {
         for &id in ids {
-            if job.ids.insert(id) {
-                job.todo.push_back(id);
-                job.event.files_total += 1;
-            }
-            if ai {
-                job.ai.insert(id);
-            }
+            job.push(id, ai);
         }
         return job.id;
     }
     let (id, cancel) = app.state::<crate::jobs::Jobs>().start();
-    let mut seen = HashSet::new();
-    let todo: VecDeque<i64> = ids.iter().copied().filter(|i| seen.insert(*i)).collect();
-    let event = crate::dto::JobEvent {
-        id,
-        label: i18n::t!("app.structure.label"),
-        state: "running",
-        files_total: todo.len(),
-        bytes_total: todo.len() as u64,
-        phase: "structure".into(),
-        ..Default::default()
-    };
-    *q = Some(Job { id, ids: seen, ai: if ai { ids.iter().copied().collect() } else { HashSet::new() }, todo, done: 0, event });
+    let event = crate::dto::JobEvent { id, label: i18n::t!("app.structure.label"), state: "running", phase: "structure".into(), ..Default::default() };
+    let mut job = Job::new(id, event);
+    for &t in ids {
+        job.push(t, ai);
+    }
+    *q = Some(job);
     drop(q);
     let app = app.clone();
     std::thread::Builder::new().name("structure".into()).spawn(move || worker(app, cancel)).ok();
     id
 }
 
+fn wait_while_playing(cancel: &std::sync::atomic::AtomicBool) {
+    // Never under the Set Mix player: it would stutter.
+    while crate::mix_cmds::is_playing() && !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 fn worker(app: AppHandle, cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     use std::sync::atomic::Ordering;
     let dir = cache_dir(&app);
     let mut errors: Vec<String> = Vec::new();
-    let mut want_ai: Vec<library::Track> = Vec::new();
     loop {
-        // Never under the Set Mix player: it would stutter.
-        while crate::mix_cmds::is_playing() && !cancel.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(500));
-        }
-        let next = {
+        let mut want_ai: Vec<library::Track> = Vec::new();
+        loop {
+            wait_while_playing(&cancel);
+            let next = {
+                let queue = app.state::<StructureQueue>();
+                let mut q = queue.0.lock().unwrap();
+                let job = q.as_mut().unwrap();
+                if cancel.load(Ordering::Relaxed) { None } else { job.pop().map(|(id, ai)| (id, ai, job.event.clone())) }
+            };
+            let Some((id, ai, mut ev)) = next else { break };
+            if let Ok(Some(t)) = lib(&app, |l| l.track(id)) {
+                ev.current = t.title.clone();
+                crate::library_cmds::emit_job(&app, &ev);
+                let (beats, last) = track_beats(&app, &t);
+                if !beats.is_empty() && cached(&dir, &t, &beats).is_none() {
+                    match guarded(|| analyse(&t, &beats, last)).and_then(|f| store(&dir, &f)) {
+                        Ok(()) => {
+                            let _ = app.emit("structure-changed", vec![id]);
+                        }
+                        Err(e) => errors.push(format!("{}: {e}", t.title)),
+                    }
+                }
+                if ai {
+                    want_ai.push(t);
+                }
+            }
             let queue = app.state::<StructureQueue>();
             let mut q = queue.0.lock().unwrap();
             let job = q.as_mut().unwrap();
-            if cancel.load(Ordering::Relaxed) {
-                None
-            } else {
-                job.todo.pop_front().map(|id| (id, job.ai.contains(&id), job.event.clone()))
-            }
-        };
-        let Some((id, ai, mut ev)) = next else { break };
-        if let Ok(Some(t)) = lib(&app, |l| l.track(id)) {
-            ev.current = t.title.clone();
-            crate::library_cmds::emit_job(&app, &ev);
-            let (beats, last) = track_beats(&app, &t);
-            if !beats.is_empty() && cached(&dir, &t, &beats).is_none() {
-                match analyse(&t, &beats, last).and_then(|f| store(&dir, &f)) {
-                    Ok(()) => {
-                        let _ = app.emit("structure-changed", vec![id]);
-                    }
-                    Err(e) => errors.push(format!("{}: {e}", t.title)),
+            job.finish_current();
+            crate::library_cmds::emit_job(&app, &job.event);
+        }
+        // CUE-DETR for the tracks that asked for it and have no result yet.
+        let sc = app.state::<Sidecar>();
+        let failed = AI_FAILED.lock().unwrap().clone();
+        let ai_tracks: Vec<(i64, String, PathBuf)> = want_ai
+            .iter()
+            .map(|t| (t.id, analysis::smart_cue::ai_cache_key("library", &t.path, std::fs::metadata(&t.path).map(|m| m.len()).unwrap_or(0)), PathBuf::from(&t.path)))
+            .filter(|(_, k, p)| p.is_file() && sc.cached(k).is_none() && !failed.contains(&p.display().to_string()))
+            .collect();
+        if !ai_tracks.is_empty() && sc.installed() && !cancel.load(Ordering::Relaxed) {
+            wait_while_playing(&cancel);
+            let base = {
+                let queue = app.state::<StructureQueue>();
+                let mut q = queue.0.lock().unwrap();
+                q.as_mut().map(|j| {
+                    j.ai_running.extend(ai_tracks.iter().map(|x| x.0));
+                    j.event.clone()
+                })
+            };
+            if let Some(mut ev) = base {
+                let jobs: Vec<(String, PathBuf)> = ai_tracks.iter().map(|x| (x.1.clone(), x.2.clone())).collect();
+                match sc.run(&jobs, &cancel, |done, name| {
+                    ev.current = i18n::t!("app.structure.ai", name = name.to_string());
+                    ev.fraction = Some(done as f64 / jobs.len().max(1) as f64);
+                    crate::library_cmds::emit_job(&app, &ev);
+                }) {
+                    Ok((_, errs)) => errors.extend(errs),
+                    Err(e) => errors.push(e),
                 }
-            }
-            if ai {
-                want_ai.push(t);
+                // Those still without a result failed: not again this session.
+                let mut f = AI_FAILED.lock().unwrap();
+                for (_, k, p) in &ai_tracks {
+                    if sc.cached(k).is_none() {
+                        f.push(p.display().to_string());
+                    }
+                }
+                drop(f);
+                if let Some(j) = app.state::<StructureQueue>().0.lock().unwrap().as_mut() {
+                    j.ai_running.clear();
+                }
+                let _ = app.emit("structure-changed", ai_tracks.iter().map(|x| x.0).collect::<Vec<_>>());
             }
         }
         let queue = app.state::<StructureQueue>();
         let mut q = queue.0.lock().unwrap();
-        let job = q.as_mut().unwrap();
-        job.done += 1;
-        job.event.files_done = job.done;
-        job.event.bytes_done = job.done as u64;
-        job.event.fraction = Some(job.done as f64 / job.event.files_total.max(1) as f64);
-        crate::library_cmds::emit_job(&app, &job.event);
-    }
-    // CUE-DETR for the tracks that asked for it and have no result yet.
-    let sc = app.state::<Sidecar>();
-    let ai_jobs: Vec<(String, PathBuf)> = want_ai
-        .iter()
-        .map(|t| (analysis::smart_cue::ai_cache_key("library", &t.path, std::fs::metadata(&t.path).map(|m| m.len()).unwrap_or(0)), PathBuf::from(&t.path)))
-        .filter(|(k, p)| p.is_file() && sc.cached(k).is_none())
-        .collect();
-    if !ai_jobs.is_empty() && sc.installed() && !cancel.load(Ordering::Relaxed) {
-        let base = app.state::<StructureQueue>().0.lock().unwrap().as_ref().map(|j| j.event.clone());
-        if let Some(mut ev) = base {
-            let r = sc.run(&ai_jobs, &cancel, |done, name| {
-                ev.current = i18n::t!("app.structure.ai", name = name.to_string());
-                ev.fraction = Some(done as f64 / ai_jobs.len().max(1) as f64);
-                crate::library_cmds::emit_job(&app, &ev);
-            });
-            if let Err(e) = r {
-                errors.push(e);
-            }
-            let _ = app.emit("structure-changed", want_ai.iter().map(|t| t.id).collect::<Vec<_>>());
-        }
-    }
-    let job = {
-        let queue = app.state::<StructureQueue>();
-        let mut q = queue.0.lock().unwrap();
-        // Tracks queued while CUE-DETR ran: go on with them.
+        // Tracks queued meanwhile: go on with them.
         if q.as_ref().is_some_and(|j| !j.todo.is_empty()) && !cancel.load(Ordering::Relaxed) {
-            drop(q);
-            return worker(app, cancel);
+            continue;
         }
-        q.take()
-    };
-    if let Some(job) = job {
-        app.state::<crate::jobs::Jobs>().finish(job.id);
-        let mut ev = job.event;
-        ev.state = if cancel.load(Ordering::Relaxed) { "cancelled" } else { "done" };
-        ev.current = String::new();
-        ev.fraction = Some(1.0);
-        ev.message = if errors.is_empty() { String::new() } else { i18n::t!("app.structure.failed", count = errors.len(), list = errors.join(", ")) };
-        crate::library_cmds::emit_job(&app, &ev);
+        if let Some(job) = q.take() {
+            drop(q);
+            app.state::<crate::jobs::Jobs>().finish(job.id);
+            let mut ev = job.event;
+            ev.state = if cancel.load(Ordering::Relaxed) { "cancelled" } else { "done" };
+            ev.current = String::new();
+            ev.fraction = Some(1.0);
+            ev.message = if errors.is_empty() { String::new() } else { i18n::t!("app.structure.failed", count = errors.len(), list = errors.join(", ")) };
+            crate::library_cmds::emit_job(&app, &ev);
+        }
+        break;
     }
 }
 
@@ -320,15 +386,12 @@ pub async fn structure_analyze(app: AppHandle, track_ids: Vec<i64>, ai: bool) ->
     Ok(enqueue(&app, &track_ids, ai))
 }
 
-/// Tracks of `ids` still waiting in the queue (for "Apply plan").
+/// Tracks of `ids` not analysed yet (for "Apply plan").
 #[tauri::command]
 pub async fn structure_pending(app: AppHandle, ids: Vec<i64>) -> Result<Vec<i64>, String> {
     let q = app.state::<StructureQueue>();
     let q = q.0.lock().map_err(|e| e.to_string())?;
-    Ok(match q.as_ref() {
-        Some(job) => ids.into_iter().filter(|id| job.todo.contains(id)).collect(),
-        None => Vec::new(),
-    })
+    Ok(q.as_ref().map(|job| job.pending(&ids)).unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -444,6 +507,57 @@ mod tests {
         let drop = merged.iter().find(|x| x.kind == Kind::Drop).expect("a drop");
         assert_eq!(drop.time_ms, bar33, "{merged:?}");
         assert!(drop.ai, "{merged:?}");
+    }
+
+    fn job() -> Job {
+        Job::new(1, crate::dto::JobEvent::default())
+    }
+
+    #[test]
+    fn a_track_can_be_queued_again_once_taken() {
+        let mut j = job();
+        assert!(j.push(5, false));
+        assert!(!j.push(5, false), "not twice while waiting");
+        assert_eq!(j.pop(), Some((5, false)));
+        // Its grid changed while it was being analysed: queue it again.
+        assert!(j.push(5, true));
+        assert_eq!(j.pop(), Some((5, true)));
+    }
+
+    #[test]
+    fn pending_counts_the_current_track_and_cue_detr() {
+        let mut j = job();
+        j.push(1, true);
+        j.push(2, true);
+        assert_eq!(j.pop(), Some((1, true)));
+        assert_eq!(j.pending(&[1, 2, 3]), vec![1, 2]);
+        j.finish_current();
+        j.ai_running.insert(1);
+        assert_eq!(j.pending(&[1, 2, 3]), vec![1, 2]);
+        j.ai_running.clear();
+        assert_eq!(j.pending(&[1, 3]), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn a_structure_with_nothing_but_mix_in_claims_nothing() {
+        let f = StructureFile {
+            version: STRUCTURE_VERSION,
+            key: "k".into(),
+            suggestions: vec![SuggestionRecord { kind: "mix-in".into(), time_ms: 0, bar: 1, label: "Mix in".into(), confidence: 1.0 }],
+            downbeat_shift: None,
+            mismatch: false,
+        };
+        assert_eq!(claims(&f), None, "short tracks fall back to the waveform analysis");
+        let mut more = f.clone();
+        more.suggestions.push(SuggestionRecord { kind: "drop".into(), time_ms: 9000, bar: 5, label: "Drop 1".into(), confidence: 1.0 });
+        assert_eq!(claims(&more).map(|s| s.len()), Some(2));
+    }
+
+    #[test]
+    fn a_panic_while_analysing_is_an_error() {
+        let r: Result<u8, String> = guarded(|| panic!("broken file"));
+        assert!(r.unwrap_err().contains("broken file"));
+        assert_eq!(guarded(|| Ok::<u8, String>(3)), Ok(3));
     }
 
     #[test]

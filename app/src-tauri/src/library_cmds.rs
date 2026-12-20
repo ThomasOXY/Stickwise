@@ -443,17 +443,22 @@ pub(crate) fn analysis_dir(app: &AppHandle) -> CmdResult<PathBuf> {
 
 /// Library tracks of `ids` that need analysing: no analysis, or with
 /// `again` also this app's own. rekordbox's analyses are never replaced.
-fn needs_analysis(app: &AppHandle, ids: impl IntoIterator<Item = i64>, again: bool) -> CmdResult<Vec<library::Track>> {
+/// Whether a track gets (its own) analysis: when it has none; `again` its
+/// own analysis once more; `own` also in place of rekordbox's (a grid of
+/// another version of the file) — rekordbox's files stay untouched.
+fn wants_analysis(anlz: &str, anlz_exists: bool, audio_exists: bool, own_dir: &Path, again: bool, own: bool) -> bool {
+    let missing = anlz.is_empty() || !anlz_exists;
+    audio_exists && (missing || (again && (own || Path::new(anlz).starts_with(own_dir))))
+}
+
+fn needs_analysis(app: &AppHandle, ids: impl IntoIterator<Item = i64>, again: bool, own: bool) -> CmdResult<Vec<library::Track>> {
     let dir = analysis_dir(app)?;
     let mut seen = HashSet::new();
     Ok(ids
         .into_iter()
         .filter(|id| seen.insert(*id))
         .filter_map(|id| track(app, id).ok())
-        .filter(|t| {
-            let missing = t.anlz.is_empty() || !Path::new(&t.anlz).is_file();
-            (missing || (again && Path::new(&t.anlz).starts_with(&dir))) && Path::new(&t.path).is_file()
-        })
+        .filter(|t| wants_analysis(&t.anlz, Path::new(&t.anlz).is_file(), Path::new(&t.path).is_file(), &dir, again, own))
         .collect())
 }
 
@@ -600,8 +605,9 @@ pub fn library_analyze(
     queue: State<'_, AnalyzeQueue>,
     track_ids: Vec<i64>,
     again: bool,
+    own: Option<bool>,
 ) -> CmdResult<u32> {
-    let todo = needs_analysis(&app, track_ids, again)?;
+    let todo = needs_analysis(&app, track_ids, again, own.unwrap_or(false))?;
     let mut running = queue.0.lock().unwrap();
     if let Some(a) = running.as_mut() {
         a.add(todo);
@@ -1016,6 +1022,7 @@ pub fn sync_start(
                 .iter()
                 .filter(|t| t.anlz_dat.as_ref().is_none_or(|p| !p.is_file()) && !on_stick.contains(&t.key))
                 .map(|t| t.key),
+            false,
             false,
         )
         .unwrap_or_default()
@@ -1607,6 +1614,21 @@ pub async fn engine_status(stick: String) -> CmdResult<EngineStatus> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn own_analysis_can_replace_a_rekordbox_one_on_request() {
+        let own = Path::new("/data/analysis");
+        // Missing analysis: always.
+        assert!(wants_analysis("", false, true, own, false, false));
+        // rekordbox's analysis: never by "again", only when the DJ asks for the app's own.
+        assert!(!wants_analysis("/rb/ANLZ0000.DAT", true, true, own, true, false));
+        assert!(wants_analysis("/rb/ANLZ0000.DAT", true, true, own, true, true));
+        // The app's own: again on request.
+        assert!(wants_analysis("/data/analysis/x/ANLZ0000.DAT", true, true, own, true, false));
+        // No audio file: never.
+        assert!(!wants_analysis("", false, false, own, true, true));
+    }
+
     use super::*;
 
     fn pl(key: i64, parent: i64, name: &str, folder: bool, sort: i64) -> SyncPlaylist {

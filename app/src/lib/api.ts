@@ -473,7 +473,7 @@ export const libApi = {
   aiStatus: (trackIds: number[]) => invoke<AiStatus>("library_ai_status", { trackIds }),
   aiAnalyze: (trackIds: number[]) => invoke<number>("library_ai_analyze", { trackIds }),
   /** Own analysis (waveforms, beat grid, key) of tracks rekordbox has not analysed. */
-  analyze: (trackIds: number[], again = false) => invoke<number>("library_analyze", { trackIds, again }),
+  analyze: (trackIds: number[], again = false, own = false) => invoke<number>("library_analyze", { trackIds, again, own }),
   syncSelection: (stick: string) => invoke<number[]>("sync_selection", { stick }),
   syncPlan: (stick: string, playlistIds: number[]) => invoke<SyncPlan>("sync_plan", { stick, playlistIds }),
   syncStart: (stick: string, playlistIds: number[], writeSettings: boolean, engine: string | null, flat: boolean) =>

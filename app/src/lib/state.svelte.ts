@@ -751,6 +751,17 @@ class AppState {
     }
   }
 
+  /** The app's own analysis in place of rekordbox's (whose grid belongs to another version of the file). */
+  async analyzeOwn(id: number) {
+    try {
+      const running = this.analyzeJob;
+      this.analyzeJob = await libApi.analyze([id], true, true);
+      if (running === this.analyzeJob) this.notice = t("shell.notice.addedToAnalysis", { count: 1 });
+    } catch (e) {
+      this.error = String(e);
+    }
+  }
+
   private async analyzeFinished(job: JobEvent) {
     this.analyzeJob = null;
     await this.reloadLibrary();

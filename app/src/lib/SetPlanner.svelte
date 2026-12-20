@@ -181,9 +181,10 @@
 
   // ---- structure analysis of the set's tracks ----
   // Opening a set analyses its tracks from the audio (and with CUE-DETR when installed).
+  // Keyed on the id: a library reload makes a new playlist object, not a new set.
+  const setId = $derived(set?.id);
   $effect(() => {
-    const id = set?.id;
-    if (id == null) return;
+    if (setId == null) return;
     untrack(() => structureApi.analyze(set?.trackIds ?? [], true).catch(() => {}));
   });
   // New analyses of tracks in this set: plan again (and the mix, unless it plays).
