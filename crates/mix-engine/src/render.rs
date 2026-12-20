@@ -260,7 +260,7 @@ impl Renderer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::decode::tests::write_wav;
     use crate::doc::{MixTrack, MixTransition, TempoMode};
@@ -270,7 +270,7 @@ mod tests {
     const RATE: u32 = 44_100;
 
     /// 20 s of a sine at `freq`, beats at 120 BPM.
-    fn tone(dir: &Path, name: &str, freq: f32) -> MixTrack {
+    pub(crate) fn tone(dir: &Path, name: &str, freq: f32) -> MixTrack {
         let path = dir.join(name);
         write_wav(&path, 2, RATE * 20, |i, _| (i as f32 * freq * std::f32::consts::TAU / RATE as f32).sin() * 0.3);
         MixTrack {
@@ -285,7 +285,7 @@ mod tests {
         }
     }
 
-    fn doc(dir: &Path) -> MixDoc {
+    pub(crate) fn doc(dir: &Path) -> MixDoc {
         let (a, b) = curves_for(Technique::LongBlend, 4, None);
         MixDoc {
             tracks: vec![tone(dir, "a.wav", 220.0), tone(dir, "b.wav", 330.0)],
