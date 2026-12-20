@@ -108,6 +108,7 @@ fn main() {
             mix_cmds::mix_save_transition,
             mix_cmds::mix_curves_for,
             mix_cmds::mix_loop,
+            mix_cmds::mix_export,
             library_cmds::apply_set_plan,
             library_cmds::set_cue_backups,
             library_cmds::restore_set_cues,

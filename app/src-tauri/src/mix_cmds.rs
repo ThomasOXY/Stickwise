@@ -396,6 +396,125 @@ pub async fn mix_loop(app: AppHandle, start: Option<f64>, end: Option<f64>) -> C
     Ok(())
 }
 
+/// Files of an export to `path` (the extension follows `format`):
+/// (audio, WAV rendered first, text tracklist, CUE sheet).
+pub fn export_paths(path: &Path, format: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let ext = if format == "m4a" { "m4a" } else { "wav" };
+    let audio = path.with_extension(ext);
+    let wav = if ext == "wav" { audio.clone() } else { path.with_extension("render.wav") };
+    (audio.clone(), wav, audio.with_extension("txt"), audio.with_extension("cue"))
+}
+
+/// AAC 256 kb/s M4A from a WAV with macOS afconvert; stops on `cancel`.
+fn to_m4a(wav: &Path, out: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::Ordering;
+    let mut child = Command::new("/usr/bin/afconvert")
+        .args(["-f", "m4af", "-d", "aac@44100", "-b", "256000"])
+        .arg(wav)
+        .arg(out)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(i18n::t!("app.mix.exportStopped"));
+        }
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            return if status.success() && out.metadata().is_ok_and(|m| m.len() > 0) {
+                Ok(())
+            } else {
+                Err(i18n::t!("app.mix.exportFailed", error = "afconvert"))
+            };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// Export the set's mix to `path` as `wav` or `m4a` (set seconds `range`,
+/// else the whole set), with a tracklist next to it. Runs as a job; returns its id.
+#[tauri::command]
+pub async fn mix_export(
+    app: AppHandle,
+    jobs: tauri::State<'_, crate::jobs::Jobs>,
+    set_id: i64,
+    path: String,
+    format: String,
+    range: Option<(f64, f64)>,
+) -> CmdResult<u32> {
+    use std::sync::atomic::Ordering;
+    let (doc, _, missing) = {
+        let app = app.clone();
+        blocking(move || build(&app, set_id, params(None, None), false)).await?
+    };
+    let (id, cancel) = jobs.start();
+    let set_name = lib(&app, |l| l.playlists())?.into_iter().find(|p| p.id == set_id).map(|p| p.name).unwrap_or_default();
+    std::thread::spawn(move || {
+        let (audio, wav, txt, cue) = export_paths(Path::new(&path), &format);
+        let label = i18n::t!("app.mix.exportLabel", name = set_name.clone());
+        let mut ev = crate::dto::JobEvent {
+            id,
+            label,
+            state: "running",
+            dest: audio.display().to_string(),
+            fraction: Some(0.0),
+            ..Default::default()
+        };
+        crate::library_cmds::emit_job(&app, &ev);
+        let m4a = format == "m4a";
+        let timeline = Timeline::build(&doc);
+        let cues = mix_engine::export::tracklist(&doc, &timeline, range);
+        let mut last = std::time::Instant::now();
+        let result = mix_engine::export::export_wav(doc, range, &wav, |f| {
+            if last.elapsed().as_millis() > 150 {
+                last = std::time::Instant::now();
+                ev.fraction = Some(if m4a { f * 0.9 } else { f });
+                crate::library_cmds::emit_job(&app, &ev);
+            }
+            !cancel.load(Ordering::Relaxed)
+        })
+        .map_err(|e| match e {
+            mix_engine::EngineError::Stopped => i18n::t!("app.mix.exportStopped"),
+            e => i18n::t!("app.mix.exportFailed", error = e.to_string()),
+        })
+        .and_then(|report| {
+            if m4a {
+                ev.fraction = Some(0.9);
+                ev.phase = "convert".into();
+                crate::library_cmds::emit_job(&app, &ev);
+                let part = mix_engine::export::partial_path(&audio);
+                let done = to_m4a(&wav, &part, &cancel).and_then(|()| std::fs::rename(&part, &audio).map_err(|e| e.to_string()));
+                let _ = std::fs::remove_file(&wav);
+                let _ = std::fs::remove_file(&part);
+                done?;
+            }
+            let file = audio.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            std::fs::write(&txt, mix_engine::export::tracklist_txt(&cues)).map_err(|e| e.to_string())?;
+            std::fs::write(&cue, mix_engine::export::tracklist_cue(&cues, &file, &set_name)).map_err(|e| e.to_string())?;
+            Ok(report)
+        });
+        match result {
+            Ok(report) => {
+                ev.state = "done";
+                ev.fraction = Some(1.0);
+                let silent: Vec<String> = missing.iter().cloned().chain(report.failed.into_iter().map(|f| f.1)).collect();
+                ev.message = if silent.is_empty() { String::new() } else { i18n::t!("app.mix.exportSilent", list = silent.join(", ")) };
+            }
+            Err(e) => {
+                ev.state = if cancel.load(Ordering::Relaxed) { "cancelled" } else { "error" };
+                ev.message = e;
+            }
+        }
+        crate::library_cmds::emit_job(&app, &ev);
+        app.state::<crate::jobs::Jobs>().finish(id);
+    });
+    Ok(id)
+}
+
 fn emitter(app: AppHandle) -> impl Fn(PlayerEvent) + Send + 'static {
     move |e| match e {
         PlayerEvent::Position { secs } => {
@@ -554,6 +673,16 @@ mod tests {
         let (doc, issues) = apply_edit(&a.doc, 1, t);
         assert!(issues.iter().any(|i| matches!(i, Issue::Overlap { transition: 1, .. })));
         assert!(doc.transitions[1].start_at_beat >= doc.transitions[0].cue_in_beat + doc.transitions[0].length_beats());
+    }
+
+    #[test]
+    fn export_files_sit_side_by_side() {
+        let (a, w, t, c) = export_paths(Path::new("/m/ADRI"), "m4a");
+        assert_eq!(a, Path::new("/m/ADRI.m4a"));
+        assert_eq!(w, Path::new("/m/ADRI.render.wav"));
+        assert_eq!((t, c), (Path::new("/m/ADRI.txt").into(), Path::new("/m/ADRI.cue").into()));
+        let (a, w, _, _) = export_paths(Path::new("/m/ADRI.wav"), "wav");
+        assert_eq!((a.clone(), w), (Path::new("/m/ADRI.wav").into(), a));
     }
 
     #[test]
