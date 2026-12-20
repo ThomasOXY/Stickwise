@@ -21,6 +21,7 @@ DJ chce v appce chat s AI, který mu pomáhá s knihovnou a sety: hledá vhodné
 - AI úpravy přechodů v Mix studiu (křivky, techniky) — později.
 - Hlas, obrázky, nahrávání souborů do chatu.
 - Trvalá historie chatů mezi spuštěními appky (v1 jen v paměti; `session/load` později).
+- Hudba mimo knihovnu (import složek přes AI) — **rozhodnutí uživatele: AI pracuje jen se skladbami v knihovně.**
 
 **Anti-cíle**
 - AI změní knihovnu bez potvrzení.
@@ -112,7 +113,7 @@ DJ chce v appce chat s AI, který mu pomáhá s knihovnou a sety: hledá vhodné
 - Režim `--mcp-bridge` se rozpozná v `main` před spuštěním Tauri (bez okna).
 
 ## 6. Fáze
-1. **M0 — ověření (spike):** spustit `claude-agent-acp` a `codex-acp` z Rustu, ověřit přihlášení předplatným, předání stdio MCP serveru s jedním nástrojem, zamítnutí vestavěných nástrojů. Výsledek zapsat sem.
+1. **M0 — ověření (spike):** spustit `claude-agent-acp` a `codex-acp` z Rustu, ověřit přihlášení předplatným, předání stdio MCP serveru s jedním nástrojem, zamítnutí vestavěných nástrojů. Výsledek zapsat sem. **Rozhodnutí uživatele:** pokud se ukáže, že agentovi nejde úplně zakázat vlastní čtení souborů na Macu, nebo že Claude nepůjde na přihlášení Claude Code, práce se po M0 zastaví a rozhodne se společně podle výsledku.
 2. **M1 — klient + čtecí nástroje + panel chatu** (bez zápisů).
 3. **M2 — zápisové nástroje s potvrzením**, otevření setu v plánovači/studiu.
 4. **M3 — instalace adaptérů z appky, přihlášení, Gemini.**
