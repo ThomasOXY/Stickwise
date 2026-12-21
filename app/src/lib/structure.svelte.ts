@@ -43,9 +43,7 @@ class StructureState {
         app.notice = t("planner.structure.reapplyNotice", { name });
       }
     }
-    // The deck shows the new suggestion / notice.
-    const deck = app.deck?.track.id;
-    if (deck != null && app.deck?.source === "library" && ids.includes(deck)) app.reloadDeck();
+    app.structureChanged(ids);
   }
 }
 

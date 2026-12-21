@@ -715,6 +715,10 @@ pub fn library_ai_analyze(
             .filter(|(k, p)| sc.cached(k).is_none() && p.is_file())
             .collect()
     };
+    // The window asks only for tracks without a result: none left = no files.
+    if todo.is_empty() {
+        return Err(i18n::t!("app.ai.noFiles"));
+    }
     let (id, cancel) = jobs.start();
     let total = todo.len();
     std::thread::spawn(move || {

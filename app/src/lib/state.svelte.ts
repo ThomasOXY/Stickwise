@@ -7,6 +7,7 @@ import { t } from "./i18n.svelte";
 import {
   api,
   libApi,
+  structureApi,
   type Cue,
   type CueSummary,
   type JobEvent,
@@ -23,6 +24,7 @@ import {
   type TrackDetail,
   type VerifyResult,
 } from "./api";
+import { aiPlan } from "./aiPlan";
 
 export type Selection =
   | { kind: "all" }
@@ -708,13 +710,32 @@ class AppState {
     }
   }
 
+  /** Library tracks got a new background analysis: AI marks, the deck and an open Smart Cue follow. */
+  async structureChanged(ids: number[]) {
+    if (this.isLibrary) await this.loadAiStatus(ids);
+    const deck = this.deck;
+    if (deck?.source !== "library" || !ids.includes(deck.track.id)) return;
+    await this.reloadDeck();
+    if (this.smartOpen && this.deck === deck) await this.loadSmart();
+  }
+
   /** Run CUE-DETR on tracks without results (background job). */
   async aiAnalyze(ids: number[]) {
-    if (this.aiJob != null) return;
-    const todo = ids.filter((id) => !this.aiAnalyzed.has(id));
-    if (todo.length === 0) return;
+    if (this.aiJob != null || ids.length === 0) return;
     try {
-      this.aiJob = this.isLibrary ? await libApi.aiAnalyze(todo) : await api.aiAnalyze(this.stickPath!, todo);
+      // The background analysis may have done them since the list was loaded.
+      await this.loadAiStatus(ids);
+      const pending = this.isLibrary ? await structureApi.pending(ids) : [];
+      const plan = aiPlan(ids, this.aiAnalyzed, pending);
+      if (plan.kind === "ready") {
+        this.notice = t("shell.notice.aiReady");
+        if (this.smartOpen) await this.loadSmart();
+      } else if (plan.kind === "join") {
+        await structureApi.analyze(plan.ids, true);
+        this.notice = t("shell.notice.aiJoined");
+      } else {
+        this.aiJob = this.isLibrary ? await libApi.aiAnalyze(plan.ids) : await api.aiAnalyze(this.stickPath!, plan.ids);
+      }
     } catch (e) {
       this.error = String(e);
     }

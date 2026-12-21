@@ -38,7 +38,8 @@
       },
       "notInstalled": "AI analýza není nainstalovaná.",
       "cantStart": "AI analýzu nejde spustit: {error}",
-      "crashed": "AI analýza spadla: {error}"
+      "crashed": "AI analýza spadla: {error}",
+      "noFiles": "Zvukové soubory těchto skladeb nejsou dostupné. Je připojený disk s hudbou?"
     },
     "analysis": {
       "label": "Analýza skladeb",
@@ -253,7 +254,8 @@
       },
       "notInstalled": "AI analysis isn't installed.",
       "cantStart": "Can't start the AI analysis: {error}",
-      "crashed": "The AI analysis crashed: {error}"
+      "crashed": "The AI analysis crashed: {error}",
+      "noFiles": "The audio files of these tracks can't be reached. Is the music drive connected?"
     },
     "analysis": {
       "label": "Track analysis",
@@ -456,7 +458,8 @@
       },
       "notInstalled": "Die KI-Analyse ist nicht installiert.",
       "cantStart": "Die KI-Analyse lässt sich nicht starten: {error}",
-      "crashed": "Die KI-Analyse ist abgestürzt: {error}"
+      "crashed": "Die KI-Analyse ist abgestürzt: {error}",
+      "noFiles": "Die Audiodateien dieser Tracks sind nicht erreichbar. Ist die Musikfestplatte angeschlossen?"
     },
     "analysis": {
       "label": "Track-Analyse",

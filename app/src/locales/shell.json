@@ -159,7 +159,9 @@
         "other": "Přidáno do běžící analýzy: {count} skladeb"
       },
       "analysisDone": "{message}. Na flashku půjdou s waveformem i gridem.",
-      "aiDone": "{message}. Smart Cue teď používá cue body z AI."
+      "aiDone": "{message}. Smart Cue teď používá cue body z AI.",
+      "aiReady": "AI cue body už jsou spočítané. Smart Cue je používá.",
+      "aiJoined": "Skladby už se analyzují na pozadí. AI cue body se ukážou samy."
     }
   },
   "en": {
@@ -311,7 +313,9 @@
         "other": "Added to the running analysis: {count} tracks"
       },
       "analysisDone": "{message}. They'll go onto the stick with waveform and grid.",
-      "aiDone": "{message}. Smart Cue now uses the AI cue points."
+      "aiDone": "{message}. Smart Cue now uses the AI cue points.",
+      "aiReady": "The AI cue points are already there. Smart Cue uses them.",
+      "aiJoined": "These tracks are already being analysed in the background. The AI cue points will show up on their own."
     }
   },
   "de": {
@@ -463,7 +467,9 @@
         "other": "Zur laufenden Analyse hinzugefügt: {count} Tracks"
       },
       "analysisDone": "{message}. Sie kommen mit Waveform und Grid auf den Stick.",
-      "aiDone": "{message}. Smart Cue nutzt jetzt die KI-Cue-Punkte."
+      "aiDone": "{message}. Smart Cue nutzt jetzt die KI-Cue-Punkte.",
+      "aiReady": "Die KI-Cue-Punkte sind schon berechnet. Smart Cue nutzt sie.",
+      "aiJoined": "Diese Tracks werden schon im Hintergrund analysiert. Die KI-Cue-Punkte erscheinen von selbst."
     }
   }
 }
