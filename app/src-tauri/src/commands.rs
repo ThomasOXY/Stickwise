@@ -424,6 +424,8 @@ pub(crate) fn build_detail(
         grid,
         audio: probe::probe_file(audio_path).ok().map(|i| audio_dto(&i)),
         file_size: std::fs::metadata(audio_path).map(|m| m.len()).unwrap_or(0),
+        downbeat_shift: None,
+        analysis_mismatch: false,
     }
 }
 
@@ -1121,6 +1123,10 @@ pub fn ai_analyze(
             .filter(|(k, p)| sc.cached(k).is_none() && p.is_file())
             .collect()
     };
+    // The window asks only for tracks without a result: none left = no files.
+    if todo.is_empty() {
+        return Err(i18n::t!("app.ai.noFiles"));
+    }
     let (id, cancel) = jobs.start();
     let total = todo.len();
     std::thread::spawn(move || {

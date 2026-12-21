@@ -23,6 +23,9 @@
   import OfferPrompt from "./lib/OfferPrompt.svelte";
   import MirrorSheet from "./lib/MirrorSheet.svelte";
   import WriteCuesSheet from "./lib/WriteCuesSheet.svelte";
+  import AssistantPanel from "./lib/AssistantPanel.svelte";
+  import { assistant } from "./lib/assistant.svelte";
+  import { structure } from "./lib/structure.svelte";
   import { app } from "./lib/state.svelte";
   import { updates } from "./lib/updates.svelte";
   import { access } from "./lib/access.svelte";
@@ -36,6 +39,8 @@
     app.init();
     updates.init();
     access.init();
+    assistant.init();
+    structure.init();
     prefs.init().catch((e) => (app.error = String(e)));
     // "Zkontrolovat aktualizace" in the Settings window.
     const off = listen("open-updates", () => {
@@ -69,7 +74,13 @@
       app.toolsOpen = !app.toolsOpen;
       return;
     }
-    const typing = (e.target as HTMLElement)?.tagName === "INPUT";
+    // ⌘J opens or closes the assistant, anywhere.
+    if (e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
+      e.preventDefault();
+      assistant.toggle();
+      return;
+    }
+    const typing = ["INPUT", "TEXTAREA"].includes((e.target as HTMLElement)?.tagName);
     // ⌘S sync, ⌘P plan the open set: the shortcuts the tools palette shows.
     if (e.metaKey && !e.shiftKey && !e.altKey && !typing) {
       const k = e.key.toLowerCase();
@@ -140,6 +151,7 @@
     <!-- Hidden, not removed, in the studio: the deck keeps its state. -->
     {#if app.data || app.deck}<div class="deckwrap" class:gone={app.studio}><Deck bind:this={deck} /></div>{/if}
   </main>
+  {#if assistant.open}<AssistantPanel />{/if}
 </div>
 
 {#if app.exportOpen && app.data}

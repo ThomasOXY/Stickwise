@@ -364,28 +364,7 @@ pub fn analyze(input: &Input) -> Vec<Suggestion> {
         }
     }
 
-    // Mix out: where the outro starts, otherwise 32 bars before the music
-    // ends on the phrase grid; never before the last drop has had a phrase.
-    let last_drop = out
-        .iter()
-        .filter(|s| s.kind == Kind::Drop)
-        .map(|s| s.bar - 1)
-        .max()
-        .unwrap_or(0);
-    let mix_out = match out.iter().find(|s| s.kind == Kind::Outro) {
-        Some(o) => Some(o.bar - 1),
-        None if end_bar > 24 => {
-            let mut m = end_bar
-                .saturating_sub(32)
-                .max(last_drop + PHRASE)
-                .min(end_bar - PHRASE);
-            while m > 0 && !on_phrase(m) {
-                m -= 1;
-            }
-            Some(m)
-        }
-        None => None,
-    };
+    let mix_out = place_mix_out(&out, &total, end_bar, &on_phrase);
     if let Some(m) = mix_out.filter(|&m| m > 0) {
         out.retain(|s| !(s.bar.abs_diff(m + 1) < BLOCK && matches!(s.kind, Kind::Up | Kind::Down)));
         out.push(Suggestion {
@@ -399,6 +378,61 @@ pub fn analyze(input: &Input) -> Vec<Suggestion> {
     }
     out.sort_by_key(|s| s.time_ms);
     out
+}
+
+/// Where to mix out (0-based bar): where the outro starts, otherwise 32
+/// bars before the music ends on the phrase grid — but never inside the
+/// last drop. When the music calms down after it (a fifth below the drop
+/// for a phrase), mix out there; when the drop runs to the end (short
+/// edits), 16 bars before the end, so the drop plays out and a blend ends
+/// with the track. `bar_energy` is the level of each bar (any scale).
+pub fn place_mix_out(points: &[Suggestion], bar_energy: &[f32], end_bar: usize, on_phrase: &dyn Fn(usize) -> bool) -> Option<usize> {
+    let mean = |a: usize, b: usize| {
+        let (a, b) = (a.min(bar_energy.len()), b.min(bar_energy.len()));
+        if b <= a { 0.0 } else { bar_energy[a..b].iter().sum::<f32>() / (b - a) as f32 }
+    };
+    let last_drop = points.iter().filter(|s| s.kind == Kind::Drop).map(|s| s.bar - 1).max().unwrap_or(0);
+    let drop_level = mean(last_drop, last_drop + PHRASE);
+    let calm = points
+        .iter()
+        .filter(|s| matches!(s.kind, Kind::Down | Kind::Break))
+        .map(|s| s.bar - 1)
+        .filter(|&b| b >= last_drop + PHRASE && b + PHRASE <= end_bar)
+        .filter(|&b| mean(b, b + PHRASE) < 0.8 * drop_level)
+        .min();
+    match points.iter().find(|s| s.kind == Kind::Outro) {
+        Some(o) => Some(o.bar - 1),
+        None if end_bar > 24 => {
+            let mut m = end_bar.saturating_sub(32).max(last_drop + PHRASE).min(end_bar - PHRASE);
+            while m > 0 && !on_phrase(m) {
+                m -= 1;
+            }
+            if last_drop > 0 {
+                match calm {
+                    Some(c) if m < c => m = c,
+                    Some(_) => {}
+                    None => {
+                        m = end_bar.saturating_sub(16).max(last_drop + PHRASE);
+                        while m > last_drop + PHRASE && !on_phrase(m) {
+                            m -= 1;
+                        }
+                    }
+                }
+            }
+            Some(m)
+        }
+        None => None,
+    }
+}
+
+/// Name of a CUE-DETR cache file: FNV-1a of source, path and size.
+pub fn ai_cache_key(source: &str, file_path: &str, size: u64) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in format!("{source}|{file_path}|{size}").bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
 }
 
 /// A cue candidate from CUE-DETR.
@@ -487,6 +521,28 @@ pub fn with_ai(
     if picked.is_empty() {
         return structure.to_vec();
     }
+    // The model often marks two neighbouring bars for one change (the last
+    // bar of a phrase and the phrase start). One change is one cue point:
+    // the pick on the structural point's bar when there is one, else the
+    // stronger. A lone pick stays where the model put it: moving it onto
+    // the structure's bar missed more of a DJ's own cues.
+    let gap = bar_ms * 3 / 2;
+    let on_point = |t: u32| structure.iter().find(|s| s.time_ms.abs_diff(t) < bar_ms / 2).map(|s| s.time_ms);
+    picked.sort_by(|a, b| {
+        let on = |c: &AiCandidate| on_point(c.time_ms).is_some();
+        on(b).cmp(&on(a)).then(b.score.total_cmp(&a.score))
+    });
+    let mut kept: Vec<AiCandidate> = Vec::new();
+    for c in picked {
+        // Two different structural points may well be neighbours.
+        let same_change = |k: &AiCandidate| {
+            k.time_ms.abs_diff(c.time_ms) < gap && !matches!((on_point(k.time_ms), on_point(c.time_ms)), (Some(a), Some(b)) if a != b)
+        };
+        if !kept.iter().any(same_change) {
+            kept.push(c);
+        }
+    }
+    let mut picked = kept;
     picked.sort_by_key(|c| c.time_ms);
 
     let window = 4 * bar_ms;
@@ -495,7 +551,7 @@ pub fn with_ai(
     for (i, c) in picked.iter().enumerate() {
         let near = structure
             .iter()
-            .filter(|s| s.time_ms.abs_diff(c.time_ms) <= bar_ms)
+            .filter(|s| s.time_ms.abs_diff(c.time_ms) <= gap)
             .min_by_key(|s| s.time_ms.abs_diff(c.time_ms));
         let (kind, label) = match near {
             Some(s) => (s.kind, s.label.clone()),
@@ -545,7 +601,11 @@ pub fn with_ai(
     }
     // Structural points the model did not pick stay available, unticked.
     for s in structure {
-        if !out.iter().any(|o| o.time_ms.abs_diff(s.time_ms) < bar_ms) {
+        let taken = |o: &Suggestion| {
+            let d = o.time_ms.abs_diff(s.time_ms);
+            d < bar_ms / 2 || (d < gap && on_point(o.time_ms).is_none())
+        };
+        if !out.iter().any(taken) {
             out.push(s.clone());
         }
     }
@@ -683,6 +743,115 @@ mod tests {
         assert!(kinds.contains(&(Kind::Outro, 97)), "{kinds:?}");
         let plan = hot_cue_plan(&s);
         assert!(plan.len() <= 8);
+    }
+
+    /// 128 BPM, sections given as (bars, low, mid, high).
+    fn track_levels(sections: &[(usize, f32, f32, f32)]) -> (Vec<(u32, u16)>, Vec<Bands>) {
+        let beat_ms = 60000.0 / 128.0;
+        let total_bars: usize = sections.iter().map(|s| s.0).sum();
+        let beats = (0..total_bars * 4).map(|i| ((i as f32 * beat_ms) as u32, (i % 4 + 1) as u16)).collect();
+        let mut cols = Vec::new();
+        for &(n, low, mid, high) in sections {
+            let len = (n as f32 * 4.0 * beat_ms / 1000.0 * 150.0) as usize;
+            cols.extend(std::iter::repeat_n(Bands { low, mid, high }, len));
+        }
+        (beats, cols)
+    }
+
+    #[test]
+    fn mix_out_waits_for_the_last_drop_to_end() {
+        // A short edit: intro, groove, break, the main drop (bars 41–68),
+        // then a calmer last part with the bass still on — no outro.
+        let (beats, cols) = track_levels(&[
+            (16, 15.0, 90.0, 60.0),
+            (16, 200.0, 90.0, 60.0),
+            (8, 15.0, 90.0, 60.0),
+            (28, 200.0, 150.0, 130.0),
+            (16, 160.0, 45.0, 25.0),
+        ]);
+        let s = analyze(&Input { beats: &beats, columns: &cols, rate: 150.0, bpm: 128.0 });
+        let kinds: Vec<(Kind, usize)> = s.iter().map(|x| (x.kind, x.bar)).collect();
+        assert!(kinds.contains(&(Kind::Drop, 41)), "{kinds:?}");
+        let out = s.iter().find(|x| x.kind == Kind::MixOut).expect("mix out").bar;
+        assert_eq!(out, 69, "mix out where the drop ends, not inside it: {kinds:?}");
+    }
+
+    #[test]
+    fn mix_out_lets_a_drop_that_runs_to_the_end_play_out() {
+        // The main drop (bar 41) goes on to the end of the edit at bar 80.
+        let (beats, cols) = track_levels(&[
+            (16, 15.0, 90.0, 60.0),
+            (16, 200.0, 90.0, 60.0),
+            (8, 15.0, 90.0, 60.0),
+            (40, 200.0, 150.0, 130.0),
+        ]);
+        let s = analyze(&Input { beats: &beats, columns: &cols, rate: 150.0, bpm: 128.0 });
+        let out = s.iter().find(|x| x.kind == Kind::MixOut).expect("mix out").bar;
+        assert_eq!(out, 65, "16 bars before the end: {s:?}");
+    }
+
+    #[test]
+    fn ai_cache_key_is_stable() {
+        assert_eq!(ai_cache_key("library", "/a/b.mp3", 123), "fa78da7225ad6815");
+    }
+
+    fn point(kind: Kind, bar: usize) -> Suggestion {
+        Suggestion { kind, ai: false, time_ms: 0, bar, label: String::new(), confidence: 1.0 }
+    }
+
+    #[test]
+    fn place_mix_out_rules() {
+        let phrase = |b: usize| b % 8 == 0;
+        // Outro wins.
+        let p = [point(Kind::Drop, 41), point(Kind::Outro, 73)];
+        assert_eq!(place_mix_out(&p, &[1.0; 84], 84, &phrase), Some(72));
+        // Calm part after the last drop (0-based bar 68).
+        let mut energy = vec![1.0; 84];
+        energy[68..].fill(0.4);
+        let p = [point(Kind::Drop, 41), point(Kind::Down, 69)];
+        assert_eq!(place_mix_out(&p, &energy, 84, &phrase), Some(68));
+        // The drop runs to the end: 16 bars before it, on a phrase.
+        let p = [point(Kind::Drop, 41)];
+        assert_eq!(place_mix_out(&p, &[1.0; 80], 80, &phrase), Some(64));
+        // Too short for a mix out.
+        assert_eq!(place_mix_out(&[], &[1.0; 20], 20, &phrase), None);
+    }
+
+    /// AI picks (bar, score) merged with structural points (kind, bar) on a
+    /// steady 128 BPM track of 96 bars.
+    fn merged(ai: &[(usize, f32)], structure: &[(Kind, usize)]) -> Vec<Suggestion> {
+        let (beats, cols) = track(&[(96, true)]);
+        let bar_ms = |bar: usize| beats[(bar - 1) * 4].0;
+        let input = Input { beats: &beats, columns: &cols, rate: 150.0, bpm: 128.0 };
+        let structure: Vec<Suggestion> = structure.iter().map(|&(k, bar)| Suggestion { time_ms: bar_ms(bar), ..point(k, bar) }).collect();
+        let ai: Vec<AiCandidate> = ai.iter().map(|&(bar, score)| AiCandidate { time_ms: bar_ms(bar) + 20, score }).collect();
+        with_ai(&input, &structure, &ai, AI_THRESHOLD)
+    }
+
+    #[test]
+    fn one_drop_is_not_two_cue_points() {
+        // CUE-DETR marks the last bar of the phrase (stronger) and the drop.
+        let s = merged(&[(44, 0.99), (45, 0.90)], &[(Kind::MixIn, 1), (Kind::Drop, 45)]);
+        let drops: Vec<(usize, &str)> = s.iter().filter(|x| x.kind == Kind::Drop).map(|x| (x.bar, x.label.as_str())).collect();
+        assert_eq!(drops, vec![(45, "Drop 1")], "{s:?}");
+        assert!(s.iter().any(|x| x.bar == 45 && x.ai));
+        assert!(!s.iter().any(|x| x.bar == 44), "{s:?}");
+    }
+
+    #[test]
+    fn a_pick_one_bar_off_does_not_leave_the_structural_point_beside_it() {
+        let s = merged(&[(44, 0.99)], &[(Kind::MixIn, 1), (Kind::Drop, 45)]);
+        assert_eq!(s.iter().filter(|x| x.kind == Kind::Drop).count(), 1, "{s:?}");
+    }
+
+    #[test]
+    fn neighbouring_picks_without_structure_keep_the_stronger() {
+        let s = merged(&[(20, 0.80), (21, 0.95), (30, 0.9)], &[(Kind::MixIn, 1)]);
+        let bars: Vec<usize> = s.iter().map(|x| x.bar).collect();
+        assert_eq!(bars, vec![1, 21, 30], "{s:?}");
+        // Two real changes a bar apart both stay.
+        let s = merged(&[(1, 0.9), (2, 0.9)], &[(Kind::MixIn, 1), (Kind::Drop, 2)]);
+        assert_eq!(s.iter().map(|x| (x.kind, x.bar)).collect::<Vec<_>>(), vec![(Kind::MixIn, 1), (Kind::Drop, 2)]);
     }
 
     #[test]

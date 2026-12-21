@@ -10,6 +10,7 @@ pioneer-formats.workspace = true
 usb-tools.workspace = true
 engine-library.workspace = true
 analysis.workspace = true
+analyzer.workspace = true
 library.workspace = true
 anyhow.workspace = true
 clap.workspace = true

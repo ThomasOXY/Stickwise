@@ -65,3 +65,13 @@ export const trackTime = (s: Seg, secs: number) => s.trackStart + (secs - s.setS
 
 /** Deck row of a track: tracks alternate between A (0) and B (1). */
 export const rowOf = (track: number) => track % 2;
+
+/**
+ * Where the play head is drawn at `now` (ms): the player reports its
+ * position about 30 times a second, so between reports the head moves on
+ * by the time passed — at most 80 ms past the last report, so a late one
+ * (or a loop jumping back) does not let it run away.
+ */
+export function playhead(heard: number, heardAt: number, now: number): number {
+  return heard + Math.min(0.08, Math.max(0, (now - heardAt) / 1000));
+}

@@ -109,7 +109,9 @@ CREATE TABLE set_transitions (set_id INTEGER NOT NULL REFERENCES playlists(id) O
   from_track INTEGER NOT NULL, to_track INTEGER NOT NULL, body TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (set_id, from_track, to_track));
 "
-    .to_string()]
+    .to_string(),
+    // Energy computed from the waveform (1..=10, 0 = not yet), for assistant searches.
+    "ALTER TABLE tracks ADD COLUMN energy_calc REAL NOT NULL DEFAULT 0;".to_string()]
 }
 
 /// Bring an opened library up to the current schema.

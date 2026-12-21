@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { Download, FolderPlus, Library, ListMusic, LoaderCircle, RefreshCw, SlidersHorizontal, Sparkles, Usb } from "@lucide/svelte";
+  import { Download, FolderPlus, Library, ListMusic, LoaderCircle, RefreshCw, SlidersHorizontal, Sparkles, Usb, WandSparkles } from "@lucide/svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import type { Track } from "./api";
   import { keyColor, num, time } from "./format";
   import { t } from "./i18n.svelte";
   import { openSettings } from "./prefs.svelte";
   import { app } from "./state.svelte";
+  import { assistant } from "./assistant.svelte";
 
   const lib = $derived(app.library);
   const tracks = $derived(lib?.tracks.length ?? 0);
@@ -89,6 +90,9 @@
   </div>
 
   <div class="actions">
+    <button class="btn ghost icon" class:on={assistant.open} onclick={() => assistant.toggle()} title={t("assistant.open")} aria-label={t("assistant.title")}>
+      <WandSparkles size={15} />
+    </button>
     <button class="btn ghost icon" onclick={() => openSettings("player")} title={t("library.header.playerSettings")}>
       <SlidersHorizontal size={15} />
     </button>

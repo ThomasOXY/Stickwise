@@ -156,6 +156,26 @@ pub struct SetPlan {
     pub target: Vec<f64>,
 }
 
+/// Keys next to `key` on the Camelot wheel, as Camelot names: `same`,
+/// `+1` / `-1` (a step around the wheel), `relative` (A ↔ B), `+2` (energy boost).
+/// Unknown key: empty.
+pub fn camelot_neighbours(key: &str, relations: &[&str]) -> Vec<String> {
+    let Some((n, major)) = camelot(key) else { return Vec::new() };
+    let name = |n: u8, major: bool| format!("{}{}", n, if major { "B" } else { "A" });
+    let step = |d: i32| ((n as i32 - 1 + d).rem_euclid(12) + 1) as u8;
+    relations
+        .iter()
+        .filter_map(|r| match *r {
+            "same" => Some(name(n, major)),
+            "+1" => Some(name(step(1), major)),
+            "-1" => Some(name(step(-1), major)),
+            "relative" => Some(name(n, !major)),
+            "+2" => Some(name(step(2), major)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Camelot from a key name: "8A", "08B", "Am", "F#m", "Db" …
 pub fn camelot(key: &str) -> Option<(u8, bool)> {
     let k = key.trim();
@@ -487,6 +507,8 @@ struct Option_ {
     a: Vec<Mark>,
     b: Vec<Mark>,
     tips: Vec<String>,
+    /// Blend length.
+    bars: u32,
     /// Preference: lower is chosen first.
     score: f64,
 }
@@ -512,14 +534,18 @@ fn options(
         .min(a.mix_out_ms.saturating_sub(8 * ab));
     let mut out = Vec::new();
 
-    // Classic outro → intro.
+    // Classic outro → intro, as long as what is left of A allows: A must
+    // still play when the bass is swapped and the blend ends.
+    let left = ((a.duration * 1000.0) as u32).saturating_sub(a.mix_out_ms) / ab.max(1);
+    let long = blend.min(left / 4 * 4).max(4);
     out.push(Option_ {
         technique: Technique::LongBlend,
         start_at: a.mix_out_ms,
         cue_in: b.mix_in_ms,
         a: vec![mark(a.mix_out_ms, next("Mix out →"))],
         b: vec![mark(b.mix_in_ms, "Mix in")],
-        tips: vec![i18n::t!("analysis.tip.longBlend", blend = blend, half = blend / 2)],
+        tips: vec![i18n::t!("analysis.tip.longBlend", blend = long, half = long / 2)],
+        bars: long,
         score: match level {
             Level::Beginner => 0.0,
             Level::Advanced => 0.45,
@@ -553,6 +579,7 @@ fn options(
                     i18n::t!("analysis.tip.breakdownStart"),
                     i18n::t!("analysis.tip.breakdownWeave"),
                 ],
+                bars: blend,
                 score: 0.3,
             });
         }
@@ -584,6 +611,7 @@ fn options(
                         i18n::t!("analysis.tip.swapBuild"),
                         i18n::t!("analysis.tip.swapDrop"),
                     ],
+                    bars: blend,
                     score: if b.energy >= a.energy - 0.5 { 0.2 } else { 0.5 },
                 });
             }
@@ -601,6 +629,7 @@ fn options(
                         i18n::t!("analysis.tip.doubleStart"),
                         i18n::t!("analysis.tip.doubleDrop"),
                     ],
+                    bars: blend,
                     score: 0.15,
                 });
             }
@@ -630,6 +659,7 @@ fn options(
             i18n::t!("analysis.tip.echoOut"),
             i18n::t!("analysis.tip.echoIn"),
         ],
+        bars: blend,
         score: if good_keys && tempo_ok { 1.0 } else { 0.05 },
     });
     out
@@ -705,7 +735,7 @@ fn transition(
         key_ok,
         pitch_percent: p,
         tempo_ok,
-        bars: blend_bars(level),
+        bars: o.bars,
         start_at_ms: o.start_at,
         cue_in_ms: o.cue_in,
         energy_step: step,
@@ -752,6 +782,15 @@ pub fn energy(columns: &[Bands], rate: f32, from_ms: u32, to_ms: u32, bpm: f64) 
 mod tests {
 
     #[test]
+    fn camelot_wheel_neighbours() {
+        assert_eq!(camelot_neighbours("8A", &["same", "+1", "-1", "relative"]), vec!["8A", "9A", "7A", "8B"]);
+        assert_eq!(camelot_neighbours("Am", &["same"]), vec!["8A"]);
+        assert_eq!(camelot_neighbours("12B", &["+1", "+2"]), vec!["1B", "2B"]);
+        assert_eq!(camelot_neighbours("1A", &["-1"]), vec!["12A"]);
+        assert!(camelot_neighbours("?", &["same"]).is_empty());
+    }
+
+    #[test]
     fn pick_energy_prefers_tag() {
         assert_eq!(pick_energy(7, 4.2), 7.0);
         assert_eq!(pick_energy(0, 4.2), 4.2);
@@ -770,6 +809,24 @@ mod tests {
             mix_out_ms: 240_000,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn long_blend_fits_in_what_is_left_of_a() {
+        // A's outro starts 7 bars before its end: a 16-bar blend would run
+        // past it and lose the bass before the swap.
+        let bar = 240_000.0 / 128.0;
+        let mut a = t(1, 128.0, "8A", 6.0);
+        a.mix_out_ms = (300_000.0 - 7.0 * bar) as u32;
+        let b = t(2, 128.0, "8A", 6.0);
+        let params = Params { minutes: 0.0, level: Level::Beginner, curve: Curve::PeakTime };
+        let p = plan_in_order(&[a.clone(), b.clone()], &params);
+        assert_eq!(p.transitions[0].technique, Technique::LongBlend);
+        assert_eq!(p.transitions[0].bars, 4);
+        // With room, the level's length.
+        a.mix_out_ms = 240_000;
+        let p = plan_in_order(&[a, b], &params);
+        assert_eq!(p.transitions[0].bars, 32);
     }
 
     #[test]

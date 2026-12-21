@@ -4,7 +4,11 @@
     "analyzeHint": "waveform, grid, tónina",
     "noAnalysisHint": "Bez analýzy: na CDJ bez waveformu a beatgridu",
     "stats": {
-      "tracks": { "one": "skladba", "few": "skladby", "other": "skladeb" },
+      "tracks": {
+        "one": "skladba",
+        "few": "skladby",
+        "other": "skladeb"
+      },
       "hoursOfMusic": "h hudby",
       "withArtwork": "s obalem",
       "ownAnalysis": "vlastní analýza",
@@ -12,7 +16,11 @@
       "length": "délka",
       "keys": "tóniny",
       "total": "celkem",
-      "wontPlay": { "one": "nepůjde", "few": "nepůjdou", "other": "nepůjde" },
+      "wontPlay": {
+        "one": "nepůjde",
+        "few": "nepůjdou",
+        "other": "nepůjde"
+      },
       "selected": "vybráno"
     },
     "emptyState": {
@@ -151,7 +159,11 @@
       "keepOrderHint": "Uloží toto seřazení jako pořadí playlistu (půjde tak i na flashku)",
       "smartCue": "Smart Cue pro playlist",
       "aiRunning": "AI analýza běží…",
-      "aiFirst": { "one": "Nejdřív AI analýza ({count} skladba)", "few": "Nejdřív AI analýza ({count} skladby)", "other": "Nejdřív AI analýza ({count} skladeb)" },
+      "aiFirst": {
+        "one": "Nejdřív AI analýza ({count} skladba)",
+        "few": "Nejdřív AI analýza ({count} skladby)",
+        "other": "Nejdřív AI analýza ({count} skladeb)"
+      },
       "aiFirstHint": "CUE-DETR, asi 5 s na skladbu. Pak Smart Cue trefuje přesněji.",
       "onlyNoCue": "Jen skladby bez hot cue",
       "onlyNoCueHint": "Tvoje cue zůstanou, jak jsou.",
@@ -176,7 +188,11 @@
       "tracksAria": "Skladby",
       "cueEdited": "Cue upravené, zatím jen v aplikaci",
       "noCue": "bez cue",
-      "memoryCues": { "one": "{count} memory cue", "few": "{count} memory cue", "other": "{count} memory cue" },
+      "memoryCues": {
+        "one": "{count} memory cue",
+        "few": "{count} memory cue",
+        "other": "{count} memory cue"
+      },
       "emptyFilter": "V tomhle výběru nic není.",
       "emptyPlayer": "Na tomhle přehrávači půjde všechno.",
       "emptyPlaylist": "Prázdný. Přetáhni sem skladby z Celé knihovny nebo z jiného playlistu.",
@@ -190,6 +206,19 @@
       "alreadyThere": "už tam jsou",
       "noSets": "Zatím nemáš žádný set.",
       "notFound": "Nic nenalezeno."
+    },
+    "structure": {
+      "analyse": "Analyzovat strukturu",
+      "analyseHint": "cue body ze zvuku",
+      "shift": {
+        "one": "Jednička je asi o {count} dobu vedle — posunout?",
+        "few": "Jednička je asi o {count} doby vedle — posunout?",
+        "other": "Jednička je asi o {count} dob vedle — posunout?"
+      },
+      "move": "Posunout",
+      "dismiss": "Nechat",
+      "mismatch": "Analýza nesedí na tento soubor",
+      "reanalyse": "Analyzovat znovu"
     }
   },
   "en": {
@@ -197,7 +226,10 @@
     "analyzeHint": "waveform, grid, key",
     "noAnalysisHint": "Not analyzed: no waveform or beat grid on the CDJ",
     "stats": {
-      "tracks": { "one": "track", "other": "tracks" },
+      "tracks": {
+        "one": "track",
+        "other": "tracks"
+      },
       "hoursOfMusic": "h of music",
       "withArtwork": "with artwork",
       "ownAnalysis": "own analysis",
@@ -205,7 +237,10 @@
       "length": "length",
       "keys": "keys",
       "total": "total",
-      "wontPlay": { "one": "won't play", "other": "won't play" },
+      "wontPlay": {
+        "one": "won't play",
+        "other": "won't play"
+      },
       "selected": "selected"
     },
     "emptyState": {
@@ -344,7 +379,10 @@
       "keepOrderHint": "Saves this sorting as the playlist's order (the stick gets it too)",
       "smartCue": "Smart Cue for playlist",
       "aiRunning": "AI analysis running…",
-      "aiFirst": { "one": "AI analysis first ({count} track)", "other": "AI analysis first ({count} tracks)" },
+      "aiFirst": {
+        "one": "AI analysis first ({count} track)",
+        "other": "AI analysis first ({count} tracks)"
+      },
       "aiFirstHint": "CUE-DETR, about 5 s per track. Smart Cue hits more precisely after it.",
       "onlyNoCue": "Only tracks without hot cues",
       "onlyNoCueHint": "Your cues stay as they are.",
@@ -369,7 +407,10 @@
       "tracksAria": "Tracks",
       "cueEdited": "Cues edited, only in the app so far",
       "noCue": "no cues",
-      "memoryCues": { "one": "{count} memory cue", "other": "{count} memory cues" },
+      "memoryCues": {
+        "one": "{count} memory cue",
+        "other": "{count} memory cues"
+      },
       "emptyFilter": "Nothing in this selection.",
       "emptyPlayer": "Everything plays on this player.",
       "emptyPlaylist": "Empty. Drag tracks here from Whole library or another playlist.",
@@ -383,6 +424,18 @@
       "alreadyThere": "already there",
       "noSets": "You don't have any sets yet.",
       "notFound": "Nothing found."
+    },
+    "structure": {
+      "analyse": "Analyse structure",
+      "analyseHint": "cue points from the audio",
+      "shift": {
+        "one": "Bar 1 is probably {count} beat off — move it?",
+        "other": "Bar 1 is probably {count} beats off — move it?"
+      },
+      "move": "Move",
+      "dismiss": "Keep",
+      "mismatch": "The analysis does not match this file",
+      "reanalyse": "Analyse again"
     }
   },
   "de": {
@@ -390,7 +443,10 @@
     "analyzeHint": "Waveform, Grid, Tonart",
     "noAnalysisHint": "Nicht analysiert: auf dem CDJ ohne Waveform und Beatgrid",
     "stats": {
-      "tracks": { "one": "Track", "other": "Tracks" },
+      "tracks": {
+        "one": "Track",
+        "other": "Tracks"
+      },
       "hoursOfMusic": "Std. Musik",
       "withArtwork": "mit Cover",
       "ownAnalysis": "eigene Analyse",
@@ -398,7 +454,10 @@
       "length": "Länge",
       "keys": "Tonarten",
       "total": "gesamt",
-      "wontPlay": { "one": "läuft nicht", "other": "laufen nicht" },
+      "wontPlay": {
+        "one": "läuft nicht",
+        "other": "laufen nicht"
+      },
       "selected": "ausgewählt"
     },
     "emptyState": {
@@ -537,7 +596,10 @@
       "keepOrderHint": "Speichert diese Sortierung als Reihenfolge der Playlist (so kommt sie auch auf den Stick)",
       "smartCue": "Smart Cue für Playlist",
       "aiRunning": "KI-Analyse läuft…",
-      "aiFirst": { "one": "Erst KI-Analyse ({count} Track)", "other": "Erst KI-Analyse ({count} Tracks)" },
+      "aiFirst": {
+        "one": "Erst KI-Analyse ({count} Track)",
+        "other": "Erst KI-Analyse ({count} Tracks)"
+      },
       "aiFirstHint": "CUE-DETR, etwa 5 s pro Track. Danach trifft Smart Cue genauer.",
       "onlyNoCue": "Nur Tracks ohne Hot Cues",
       "onlyNoCueHint": "Deine Cues bleiben, wie sie sind.",
@@ -562,7 +624,10 @@
       "tracksAria": "Tracks",
       "cueEdited": "Cues geändert, bisher nur in der App",
       "noCue": "ohne Cues",
-      "memoryCues": { "one": "{count} Memory Cue", "other": "{count} Memory Cues" },
+      "memoryCues": {
+        "one": "{count} Memory Cue",
+        "other": "{count} Memory Cues"
+      },
       "emptyFilter": "In dieser Auswahl ist nichts.",
       "emptyPlayer": "Auf diesem Player läuft alles.",
       "emptyPlaylist": "Leer. Zieh Tracks aus der ganzen Bibliothek oder einer anderen Playlist hierher.",
@@ -576,6 +641,18 @@
       "alreadyThere": "schon drin",
       "noSets": "Du hast noch kein Set.",
       "notFound": "Nichts gefunden."
+    },
+    "structure": {
+      "analyse": "Struktur analysieren",
+      "analyseHint": "Cue-Punkte aus dem Audio",
+      "shift": {
+        "one": "Die Eins liegt wohl {count} Schlag daneben — verschieben?",
+        "other": "Die Eins liegt wohl {count} Schläge daneben — verschieben?"
+      },
+      "move": "Verschieben",
+      "dismiss": "Lassen",
+      "mismatch": "Die Analyse passt nicht zu dieser Datei",
+      "reanalyse": "Neu analysieren"
     }
   }
 }

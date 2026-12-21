@@ -259,6 +259,13 @@
       "reveal": "Ukázat ve Finderu",
       "exportStopped": "Export zastaven",
       "exportError": "Export se nepovedl"
+    },
+    "structure": {
+      "waiting": "Analyzuji tracky setu… ({count})",
+      "skip": "Přeskočit",
+      "reapply": "Použít znovu s přesnější analýzou",
+      "reapplyNotice": "Analýza setu „{name}“ doběhla. V plánovači ho můžeš použít znovu s přesnějšími cue body.",
+      "shiftBadge": "jednička asi o {count} vedle"
     }
   },
   "en": {
@@ -510,6 +517,13 @@
       "reveal": "Show in Finder",
       "exportStopped": "Export stopped",
       "exportError": "Export failed"
+    },
+    "structure": {
+      "waiting": "Analysing the set's tracks… ({count})",
+      "skip": "Skip",
+      "reapply": "Apply again with the more exact analysis",
+      "reapplyNotice": "The analysis of “{name}” has finished. Apply it again in the planner for more exact cue points.",
+      "shiftBadge": "bar 1 probably {count} off"
     }
   },
   "de": {
@@ -761,6 +775,13 @@
       "reveal": "Im Finder zeigen",
       "exportStopped": "Export abgebrochen",
       "exportError": "Export fehlgeschlagen"
+    },
+    "structure": {
+      "waiting": "Analysiere die Tracks des Sets… ({count})",
+      "skip": "Überspringen",
+      "reapply": "Mit der genaueren Analyse erneut anwenden",
+      "reapplyNotice": "Die Analyse von „{name}“ ist fertig. Wende das Set im Planer erneut an, für genauere Cue-Punkte.",
+      "shiftBadge": "Eins wohl {count} daneben"
     }
   }
 }

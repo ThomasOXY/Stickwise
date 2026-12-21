@@ -22,6 +22,7 @@
   import SetFlow from "./SetFlow.svelte";
   import { prefs } from "./prefs.svelte";
   import { app } from "./state.svelte";
+  import { structureApi } from "./api";
 
   const ROW = 46;
   /** Quick filter chip over the list. */
@@ -41,6 +42,10 @@
 
   /** Track ids of the selected rows, in list order, without repeats. */
   const selectedIds = $derived([...new Set([...selRows].sort((a, b) => a - b).map((i) => list[i]?.id).filter((id) => id != null))]);
+  // What the assistant sees as "these tracks".
+  $effect(() => {
+    app.selectedIds = selectedIds.length > 0 ? selectedIds : app.selectedTrack != null ? [app.selectedTrack] : [];
+  });
   const sets = $derived((app.data?.playlists ?? []).filter((p) => p.isSet));
   const plainLists = $derived((app.data?.playlists ?? []).filter((p) => !p.isSet && !p.isFolder));
 
@@ -538,6 +543,11 @@
     <button role="menuitem" onmouseenter={() => menu && (menu.sub = null)} onclick={newSet}>
       <ListPlus size={13} /> {t("library.table.newSetFromSelection")}
     </button>
+    {#if app.isLibrary}
+      <button role="menuitem" onmouseenter={() => menu && (menu.sub = null)} onclick={() => ((menu = null), structureApi.analyze(selectedIds, true).catch((e) => (app.error = String(e))))}>
+        <AudioWaveform size={13} /> {t("library.structure.analyse")} <span class="hint">{t("library.structure.analyseHint")}</span>
+      </button>
+    {/if}
     {#if app.unanalyzed(selectedIds).length > 0}
       {@const k = app.unanalyzed(selectedIds).length}
       <button role="menuitem" onmouseenter={() => menu && (menu.sub = null)} onclick={() => ((menu = null), app.analyzeTracks(selectedIds))}>

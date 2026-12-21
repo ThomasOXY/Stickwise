@@ -539,7 +539,7 @@ impl Library {
                     Library::write_cues(tx, id, &t.cues.iter().map(CuePoint::from).collect::<Vec<_>>())?;
                     write_grid(tx, id, t.grid)?;
                     if let Some(dat) = got.and_then(|r| r.anlz.as_ref()) {
-                        tx.execute("UPDATE tracks SET anlz = ?2 WHERE id = ?1", params![id, dat])?;
+                        tx.execute("UPDATE tracks SET anlz = ?2, energy_calc = 0 WHERE id = ?1", params![id, dat])?;
                     }
                     if let Some(art) = got.and_then(|r| r.artwork.as_ref()) {
                         tx.execute("UPDATE tracks SET artwork = ?2 WHERE id = ?1", params![id, art])?;
@@ -583,7 +583,7 @@ impl Library {
                         updated = true;
                     }
                     if let Some(dat) = got.and_then(|r| r.anlz.as_ref()) {
-                        tx.execute("UPDATE tracks SET anlz = ?2 WHERE id = ?1", params![l.id, dat])?;
+                        tx.execute("UPDATE tracks SET anlz = ?2, energy_calc = 0 WHERE id = ?1", params![l.id, dat])?;
                         set_stamp(tx, l.id, "anlz_modified", e.anlz_modified.max(l.anlz))?;
                         updated = true;
                     }

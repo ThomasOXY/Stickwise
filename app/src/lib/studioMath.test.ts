@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clampView, fit, follow, toSecs, toX, trackTime, zoomAt, type View } from "./studioMath.ts";
+import { clampView, fit, follow, playhead, toSecs, toX, trackTime, zoomAt, type View } from "./studioMath.ts";
 
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
 const W = 1000;
@@ -61,4 +61,11 @@ test("following does not churn when the view cannot move", async () => {
   const moved = followIn(z, 95, W, TOTAL, MAX);
   assert.notEqual(moved, z);
   near(toX(moved, 95), W * 0.25);
+});
+
+test("playhead moves on between position updates, never far past the last one", () => {
+  assert.equal(playhead(10, 1000, 1000), 10);
+  assert.equal(playhead(10, 1000, 1020), 10.02);
+  assert.equal(playhead(10, 1000, 1500), 10.08, "a late update does not let the head run away");
+  assert.equal(playhead(10, 1000, 990), 10, "never behind what was heard");
 });

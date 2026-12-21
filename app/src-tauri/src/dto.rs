@@ -144,6 +144,11 @@ pub struct TrackDetail {
     pub grid: Option<GridInfo>,
     pub audio: Option<AudioInfo>,
     pub file_size: u64,
+    /// Library tracks: bar 1 is probably this many beats too early (a
+    /// suggestion; only for grids the DJ has not edited).
+    pub downbeat_shift: Option<u8>,
+    /// Library tracks: the analysis file belongs to another version of the audio.
+    pub analysis_mismatch: bool,
 }
 
 #[derive(Serialize, Clone, Copy)]

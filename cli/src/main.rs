@@ -1,3 +1,5 @@
+mod structure_eval;
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -48,6 +50,20 @@ enum Cmd {
         /// CUE-DETR score threshold.
         #[arg(long, default_value_t = 0.9)]
         detr_threshold: f32,
+    },
+    /// Measure structure analysis against the DJ's hot cues in a library
+    /// file (run on a copy: opening migrates it).
+    StructureEval {
+        db: PathBuf,
+        /// Tracks with even ids (tuning), odd ids (report) or all.
+        #[arg(long, default_value = "all")]
+        split: String,
+        /// CUE-DETR results (JSON lines from sidecar/cue_detr.py).
+        #[arg(long)]
+        detr: Option<PathBuf>,
+        /// Only this track id, with its points.
+        #[arg(long)]
+        track: Option<i64>,
     },
     /// Import a rekordbox dump (sidecar/rekordbox_dump.py) into a library file.
     LibraryImport {
@@ -204,6 +220,7 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
+        Cmd::StructureEval { db, split, detr, track } => structure_eval::run(&db, &split, detr.as_deref(), track),
         Cmd::SmartCue {
             usb,
             track,

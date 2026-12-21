@@ -14,7 +14,7 @@ use usb_tools::sync::{self, SyncPlaylist, SyncRequest, SyncTrack};
 
 use crate::commands::{
     CmdResult, blocking, build_detail, cue_dto, cue_point, display_color, err, plan_cues,
-    read_anlz, smart_dto, suggestions_for, timestamp,
+    read_anlz, smart_dto, timestamp,
 };
 use crate::dto;
 use crate::jobs::Jobs;
@@ -289,6 +289,12 @@ pub async fn library_track_detail(app: AppHandle, id: i64) -> CmdResult<dto::Tra
                 edited: true,
             });
         }
+        if let Some(f) = crate::structure::stored(&app, &t) {
+            d.analysis_mismatch = f.mismatch;
+            if !d.grid.as_ref().is_some_and(|g| g.edited) {
+                d.downbeat_shift = f.downbeat_shift;
+            }
+        }
         Ok(d)
     })
     .await
@@ -367,8 +373,7 @@ pub async fn library_cue_summary(
 pub async fn library_smart_cue(app: AppHandle, id: i64) -> CmdResult<Vec<dto::SmartCue>> {
     blocking(move || {
         let t = track(&app, id)?;
-        let s = suggestions_for(&app, Path::new(&t.anlz), t.bpm as f32, &ai_key(&t), edited_beats(&app, &t).as_deref())
-            .ok_or_else(|| i18n::t!("app.smartCue.noAnalysis"))?;
+        let s = crate::structure::library_suggestions(&app, &t).ok_or_else(|| i18n::t!("app.smartCue.noAnalysis"))?;
         Ok(smart_dto(&s))
     })
     .await
@@ -393,7 +398,7 @@ pub async fn library_smart_cue_apply(
                 r.skipped += 1;
                 continue;
             }
-            let Some(s) = suggestions_for(&app, Path::new(&t.anlz), t.bpm as f32, &ai_key(&t), edited_beats(&app, &t).as_deref())
+            let Some(s) = crate::structure::library_suggestions(&app, &t)
             else {
                 r.failed += 1;
                 continue;
@@ -438,17 +443,22 @@ pub(crate) fn analysis_dir(app: &AppHandle) -> CmdResult<PathBuf> {
 
 /// Library tracks of `ids` that need analysing: no analysis, or with
 /// `again` also this app's own. rekordbox's analyses are never replaced.
-fn needs_analysis(app: &AppHandle, ids: impl IntoIterator<Item = i64>, again: bool) -> CmdResult<Vec<library::Track>> {
+/// Whether a track gets (its own) analysis: when it has none; `again` its
+/// own analysis once more; `own` also in place of rekordbox's (a grid of
+/// another version of the file) — rekordbox's files stay untouched.
+fn wants_analysis(anlz: &str, anlz_exists: bool, audio_exists: bool, own_dir: &Path, again: bool, own: bool) -> bool {
+    let missing = anlz.is_empty() || !anlz_exists;
+    audio_exists && (missing || (again && (own || Path::new(anlz).starts_with(own_dir))))
+}
+
+fn needs_analysis(app: &AppHandle, ids: impl IntoIterator<Item = i64>, again: bool, own: bool) -> CmdResult<Vec<library::Track>> {
     let dir = analysis_dir(app)?;
     let mut seen = HashSet::new();
     Ok(ids
         .into_iter()
         .filter(|id| seen.insert(*id))
         .filter_map(|id| track(app, id).ok())
-        .filter(|t| {
-            let missing = t.anlz.is_empty() || !Path::new(&t.anlz).is_file();
-            (missing || (again && Path::new(&t.anlz).starts_with(&dir))) && Path::new(&t.path).is_file()
-        })
+        .filter(|t| wants_analysis(&t.anlz, Path::new(&t.anlz).is_file(), Path::new(&t.path).is_file(), &dir, again, own))
         .collect())
 }
 
@@ -595,8 +605,9 @@ pub fn library_analyze(
     queue: State<'_, AnalyzeQueue>,
     track_ids: Vec<i64>,
     again: bool,
+    own: Option<bool>,
 ) -> CmdResult<u32> {
-    let todo = needs_analysis(&app, track_ids, again)?;
+    let todo = needs_analysis(&app, track_ids, again, own.unwrap_or(false))?;
     let mut running = queue.0.lock().unwrap();
     if let Some(a) = running.as_mut() {
         a.add(todo);
@@ -704,6 +715,10 @@ pub fn library_ai_analyze(
             .filter(|(k, p)| sc.cached(k).is_none() && p.is_file())
             .collect()
     };
+    // The window asks only for tracks without a result: none left = no files.
+    if todo.is_empty() {
+        return Err(i18n::t!("app.ai.noFiles"));
+    }
     let (id, cancel) = jobs.start();
     let total = todo.len();
     std::thread::spawn(move || {
@@ -1012,6 +1027,7 @@ pub fn sync_start(
                 .filter(|t| t.anlz_dat.as_ref().is_none_or(|p| !p.is_file()) && !on_stick.contains(&t.key))
                 .map(|t| t.key),
             false,
+            false,
         )
         .unwrap_or_default()
         .into_iter()
@@ -1183,6 +1199,8 @@ pub struct PlannedTrackDto {
     pub key: String,
     pub mix_in_ms: u32,
     pub mix_out_ms: u32,
+    /// Bar 1 is probably this many beats too early (grid not edited by the DJ).
+    pub downbeat_shift: Option<u8>,
 }
 
 #[derive(Serialize)]
@@ -1219,6 +1237,12 @@ pub struct SetPlanDto {
 
 /// What the planner needs about one library track.
 pub(crate) fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_planner::PlanTrack {
+    plan_track_energy(app, t).0
+}
+
+/// The planner's view of a track, and the energy computed from its
+/// waveform when it has one (whatever the tags say).
+pub(crate) fn plan_track_energy(app: &AppHandle, t: &library::Track) -> (analysis::set_planner::PlanTrack, Option<f64>) {
     use analysis::smart_cue::{Kind, bands_from_color, bands_from_three_band};
     use pioneer_formats::anlz::tag;
     let duration_ms = (t.duration * 1000.0) as u32;
@@ -1226,10 +1250,11 @@ pub(crate) fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_p
     let mut mix_in = 0;
     let mut mix_out = duration_ms.saturating_sub(32 * bar_ms);
     let mut energy = 5.0;
+    let mut computed = None;
     let (mut drops, mut breaks, mut builds) = (Vec::new(), Vec::new(), Vec::new());
     if !t.anlz.is_empty() {
         let dat = Path::new(&t.anlz);
-        if let Some(s) = suggestions_for(app, dat, t.bpm as f32, &ai_key(t), edited_beats(app, t).as_deref()) {
+        if let Some(s) = crate::structure::library_suggestions(app, t) {
             let at = |k: Kind| {
                 s.iter()
                     .filter(|x| x.kind == k)
@@ -1263,9 +1288,10 @@ pub(crate) fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_p
             });
         if let Some(c) = columns {
             energy = analysis::set_planner::energy(&c, 150.0, mix_in, mix_out, t.bpm);
+            computed = Some(energy);
         }
     }
-    analysis::set_planner::PlanTrack {
+    let plan = analysis::set_planner::PlanTrack {
         id: t.id,
         bpm: t.bpm,
         camelot: analysis::set_planner::camelot(&t.key),
@@ -1283,7 +1309,8 @@ pub(crate) fn plan_track(app: &AppHandle, t: &library::Track) -> analysis::set_p
         drops,
         breaks,
         builds,
-    }
+    };
+    (plan, computed)
 }
 
 #[tauri::command]
@@ -1352,6 +1379,11 @@ pub async fn plan_set(
                         key: by_id.get(id).map(|t| t.key.clone()).unwrap_or_default(),
                         mix_in_ms: f.mix_in_ms,
                         mix_out_ms: f.mix_out_ms,
+                        downbeat_shift: by_id
+                            .get(id)
+                            .filter(|t| edited_grid(&app, t.id).is_none())
+                            .and_then(|t| crate::structure::stored(&app, t))
+                            .and_then(|f| f.downbeat_shift),
                     }
                 })
                 .collect(),
@@ -1586,6 +1618,21 @@ pub async fn engine_status(stick: String) -> CmdResult<EngineStatus> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn own_analysis_can_replace_a_rekordbox_one_on_request() {
+        let own = Path::new("/data/analysis");
+        // Missing analysis: always.
+        assert!(wants_analysis("", false, true, own, false, false));
+        // rekordbox's analysis: never by "again", only when the DJ asks for the app's own.
+        assert!(!wants_analysis("/rb/ANLZ0000.DAT", true, true, own, true, false));
+        assert!(wants_analysis("/rb/ANLZ0000.DAT", true, true, own, true, true));
+        // The app's own: again on request.
+        assert!(wants_analysis("/data/analysis/x/ANLZ0000.DAT", true, true, own, true, false));
+        // No audio file: never.
+        assert!(!wants_analysis("", false, false, own, true, true));
+    }
+
     use super::*;
 
     fn pl(key: i64, parent: i64, name: &str, folder: bool, sort: i64) -> SyncPlaylist {

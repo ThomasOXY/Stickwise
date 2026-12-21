@@ -179,6 +179,10 @@ export interface TrackDetail {
   grid: { bpm: number; anchorMs: number; edited: boolean } | null;
   audio: AudioInfo | null;
   fileSize: number;
+  /** Library: bar 1 is probably this many beats too early (a suggestion). */
+  downbeatShift: number | null;
+  /** Library: the analysis belongs to another version of the file. */
+  analysisMismatch: boolean;
 }
 
 export interface PlayerResult {
@@ -469,7 +473,7 @@ export const libApi = {
   aiStatus: (trackIds: number[]) => invoke<AiStatus>("library_ai_status", { trackIds }),
   aiAnalyze: (trackIds: number[]) => invoke<number>("library_ai_analyze", { trackIds }),
   /** Own analysis (waveforms, beat grid, key) of tracks rekordbox has not analysed. */
-  analyze: (trackIds: number[], again = false) => invoke<number>("library_analyze", { trackIds, again }),
+  analyze: (trackIds: number[], again = false, own = false) => invoke<number>("library_analyze", { trackIds, again, own }),
   syncSelection: (stick: string) => invoke<number[]>("sync_selection", { stick }),
   syncPlan: (stick: string, playlistIds: number[]) => invoke<SyncPlan>("sync_plan", { stick, playlistIds }),
   syncStart: (stick: string, playlistIds: number[], writeSettings: boolean, engine: string | null, flat: boolean) =>
@@ -553,4 +557,97 @@ export const mix = {
   /** Starts the export job; returns its id (progress comes as `job` events). */
   export: (setId: number, path: string, format: "wav" | "m4a", range: [number, number] | null) =>
     invoke<number>("mix_export", { setId, path, format, range }),
+};
+
+// ---- assistant ----
+
+export interface AssistantStatus {
+  node: boolean;
+  claude: boolean;
+  adapter: boolean;
+  installing: number | null;
+  auth: unknown;
+  busy: boolean;
+  chat: number;
+}
+
+/** A list the DJ picks from: the model, the effort. */
+export interface AssistantPicker {
+  id: "model" | "effort";
+  name: string;
+  current: string;
+  options: { value: string; name: string; description: string }[];
+}
+
+/** What the DJ has open, sent with every message. */
+export interface AssistantView {
+  playlistId: number | null;
+  selectedTrackIds: number[];
+  studioSetId: number | null;
+  studioTransition: number | null;
+}
+
+/** A track as the assistant's tools show it. */
+export interface AssistantTrack {
+  id: number;
+  title: string;
+  artist: string;
+  key: string;
+  bpm: number;
+  energy: number | null;
+  genre: string;
+  label: string;
+  rating: number;
+  seconds: number;
+}
+
+export type AssistantAction =
+  | { kind: "create"; name: string; trackIds: number[]; asSet: boolean; parent: number }
+  | { kind: "add"; playlist: number; trackIds: number[]; position: number | null }
+  | { kind: "remove"; playlist: number; trackIds: number[] }
+  | { kind: "reorder"; playlist: number; trackIds: number[] };
+
+export interface AssistantPreview {
+  action: AssistantAction;
+  name: string;
+  tracks: AssistantTrack[];
+}
+
+/** Events carry the chat they belong to (absent: not tied to a chat). */
+export type AssistantEvent = { chat?: number } & (
+  | { type: "text"; text: string }
+  | { type: "thought"; text: string }
+  | { type: "toolCall"; id: string; name: string; title: string; status: string }
+  | { type: "toolUpdate"; id: string; status: string }
+  | { type: "rejected"; title: string }
+  | { type: "quota"; status: unknown }
+  | { type: "auth"; status: unknown }
+  | { type: "exited"; detail: string }
+  | { type: "confirm"; id: number; preview: AssistantPreview }
+  | { type: "confirmDone"; id: number; state: "applied" | "failed" | "declined" | "expired" }
+  | { type: "status"; state: "connecting" | "working" }
+  | { type: "done"; stopReason: string }
+  | { type: "error"; message: string }
+  | { type: "installed" }
+  | { type: "options"; options: AssistantPicker[] }
+);
+
+export const assistantApi = {
+  status: () => invoke<AssistantStatus>("assistant_status"),
+  install: () => invoke<number>("assistant_install"),
+  send: (text: string, view: AssistantView) => invoke<number>("assistant_send", { text, view }),
+  options: () => invoke<AssistantPicker[]>("assistant_options"),
+  choose: (id: string, value: string) => invoke<AssistantPicker[]>("assistant_choose", { id, value }),
+  cancel: () => invoke<void>("assistant_cancel"),
+  reset: () => invoke<number>("assistant_reset"),
+  confirm: (id: number, approve: boolean) => invoke<boolean>("assistant_confirm", { id, approve }),
+};
+
+// ---- structure analysis ----
+
+export const structureApi = {
+  /** Analyse these tracks' structure in the background (with CUE-DETR when `ai` and installed); job id. */
+  analyze: (trackIds: number[], ai: boolean) => invoke<number>("structure_analyze", { trackIds, ai }),
+  /** Which of `ids` are still waiting in the queue. */
+  pending: (ids: number[]) => invoke<number[]>("structure_pending", { ids }),
 };

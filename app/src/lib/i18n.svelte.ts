@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import assistant from "../locales/assistant.json";
 import cloud from "../locales/cloud.json";
 import common from "../locales/common.json";
 import deck from "../locales/deck.json";
@@ -22,7 +23,7 @@ import sync from "../locales/sync.json";
  * `{ "one": …, "few": …, "other": … }` picked by `{count}` (Czech has
  * one/few/other, English and German one/other).
  */
-const NAMESPACES = { cloud, common, deck, export: exportOpts, library, peer, planner, player, settings, shell, stick, sync };
+const NAMESPACES = { assistant, cloud, common, deck, export: exportOpts, library, peer, planner, player, settings, shell, stick, sync };
 
 export const LANGS = ["cs", "en", "de"] as const;
 export type Lang = (typeof LANGS)[number];
