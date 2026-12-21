@@ -521,6 +521,28 @@ pub fn with_ai(
     if picked.is_empty() {
         return structure.to_vec();
     }
+    // The model often marks two neighbouring bars for one change (the last
+    // bar of a phrase and the phrase start). One change is one cue point:
+    // the pick on the structural point's bar when there is one, else the
+    // stronger. A lone pick stays where the model put it: moving it onto
+    // the structure's bar missed more of a DJ's own cues.
+    let gap = bar_ms * 3 / 2;
+    let on_point = |t: u32| structure.iter().find(|s| s.time_ms.abs_diff(t) < bar_ms / 2).map(|s| s.time_ms);
+    picked.sort_by(|a, b| {
+        let on = |c: &AiCandidate| on_point(c.time_ms).is_some();
+        on(b).cmp(&on(a)).then(b.score.total_cmp(&a.score))
+    });
+    let mut kept: Vec<AiCandidate> = Vec::new();
+    for c in picked {
+        // Two different structural points may well be neighbours.
+        let same_change = |k: &AiCandidate| {
+            k.time_ms.abs_diff(c.time_ms) < gap && !matches!((on_point(k.time_ms), on_point(c.time_ms)), (Some(a), Some(b)) if a != b)
+        };
+        if !kept.iter().any(same_change) {
+            kept.push(c);
+        }
+    }
+    let mut picked = kept;
     picked.sort_by_key(|c| c.time_ms);
 
     let window = 4 * bar_ms;
@@ -529,7 +551,7 @@ pub fn with_ai(
     for (i, c) in picked.iter().enumerate() {
         let near = structure
             .iter()
-            .filter(|s| s.time_ms.abs_diff(c.time_ms) <= bar_ms)
+            .filter(|s| s.time_ms.abs_diff(c.time_ms) <= gap)
             .min_by_key(|s| s.time_ms.abs_diff(c.time_ms));
         let (kind, label) = match near {
             Some(s) => (s.kind, s.label.clone()),
@@ -579,7 +601,11 @@ pub fn with_ai(
     }
     // Structural points the model did not pick stay available, unticked.
     for s in structure {
-        if !out.iter().any(|o| o.time_ms.abs_diff(s.time_ms) < bar_ms) {
+        let taken = |o: &Suggestion| {
+            let d = o.time_ms.abs_diff(s.time_ms);
+            d < bar_ms / 2 || (d < gap && on_point(o.time_ms).is_none())
+        };
+        if !out.iter().any(taken) {
             out.push(s.clone());
         }
     }
@@ -789,6 +815,43 @@ mod tests {
         assert_eq!(place_mix_out(&p, &[1.0; 80], 80, &phrase), Some(64));
         // Too short for a mix out.
         assert_eq!(place_mix_out(&[], &[1.0; 20], 20, &phrase), None);
+    }
+
+    /// AI picks (bar, score) merged with structural points (kind, bar) on a
+    /// steady 128 BPM track of 96 bars.
+    fn merged(ai: &[(usize, f32)], structure: &[(Kind, usize)]) -> Vec<Suggestion> {
+        let (beats, cols) = track(&[(96, true)]);
+        let bar_ms = |bar: usize| beats[(bar - 1) * 4].0;
+        let input = Input { beats: &beats, columns: &cols, rate: 150.0, bpm: 128.0 };
+        let structure: Vec<Suggestion> = structure.iter().map(|&(k, bar)| Suggestion { time_ms: bar_ms(bar), ..point(k, bar) }).collect();
+        let ai: Vec<AiCandidate> = ai.iter().map(|&(bar, score)| AiCandidate { time_ms: bar_ms(bar) + 20, score }).collect();
+        with_ai(&input, &structure, &ai, AI_THRESHOLD)
+    }
+
+    #[test]
+    fn one_drop_is_not_two_cue_points() {
+        // CUE-DETR marks the last bar of the phrase (stronger) and the drop.
+        let s = merged(&[(44, 0.99), (45, 0.90)], &[(Kind::MixIn, 1), (Kind::Drop, 45)]);
+        let drops: Vec<(usize, &str)> = s.iter().filter(|x| x.kind == Kind::Drop).map(|x| (x.bar, x.label.as_str())).collect();
+        assert_eq!(drops, vec![(45, "Drop 1")], "{s:?}");
+        assert!(s.iter().any(|x| x.bar == 45 && x.ai));
+        assert!(!s.iter().any(|x| x.bar == 44), "{s:?}");
+    }
+
+    #[test]
+    fn a_pick_one_bar_off_does_not_leave_the_structural_point_beside_it() {
+        let s = merged(&[(44, 0.99)], &[(Kind::MixIn, 1), (Kind::Drop, 45)]);
+        assert_eq!(s.iter().filter(|x| x.kind == Kind::Drop).count(), 1, "{s:?}");
+    }
+
+    #[test]
+    fn neighbouring_picks_without_structure_keep_the_stronger() {
+        let s = merged(&[(20, 0.80), (21, 0.95), (30, 0.9)], &[(Kind::MixIn, 1)]);
+        let bars: Vec<usize> = s.iter().map(|x| x.bar).collect();
+        assert_eq!(bars, vec![1, 21, 30], "{s:?}");
+        // Two real changes a bar apart both stay.
+        let s = merged(&[(1, 0.9), (2, 0.9)], &[(Kind::MixIn, 1), (Kind::Drop, 2)]);
+        assert_eq!(s.iter().map(|x| (x.kind, x.bar)).collect::<Vec<_>>(), vec![(Kind::MixIn, 1), (Kind::Drop, 2)]);
     }
 
     #[test]

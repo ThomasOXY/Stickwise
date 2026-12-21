@@ -144,6 +144,9 @@ pub fn run(db: &Path, split: &str, detr: Option<&Path>, only: Option<i64>) -> Re
             println!("#{} {} — {:.0} BPM", t.id, t.title, t.bpm);
             show("W", &ws);
             show("A", &as_);
+            if let Some(c) = ai.get(&t.path) {
+                show("A+AI", &with_ai(&input, &as_, c, AI_THRESHOLD));
+            }
             let first = beats.iter().find(|b| b.1 == 1).map(|b| b.0).unwrap_or(0);
             let mut u = user.clone();
             u.sort();
